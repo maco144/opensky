@@ -8,6 +8,7 @@ const names = {
   ollama: "Ollama",
   studio: "MonstarX Studio",
   minicpm: "Local live",
+  aios: "AIOS",
 };
 const descriptions = {
   chatgpt:
@@ -25,6 +26,7 @@ const descriptions = {
     "Choose a local vision model. Turn off Ollama cloud features. Whisper runs on this computer for voice commands.",
   studio:
     "Load a vision model in MonstarX Studio, then refresh. Whisper handles spoken commands locally. No API key needed.",
+  aios: "Your AIOS kernel decides and this computer acts. Requests and screenshots go to your AIOS server and the model it uses; every click, keystroke or app it wants waits for your yes. Voice uses local Whisper.",
   minicpm:
     "While listening, MiniCPM receives your mic and a screen image every second, even in silence. It writes temporary files on this computer. Replies are read-only. Type built-in commands to act.",
 };
@@ -41,7 +43,8 @@ const tested = new Set();
 const selected = () => $("provider").value;
 const modelId = () =>
   $("model").hidden ? $("modelList").value : $("model").value.trim();
-const usesWhisper = () => ["studio", "ollama", "vercel"].includes(selected());
+const usesWhisper = () =>
+  ["studio", "ollama", "vercel", "aios"].includes(selected());
 const languageEntry = () =>
   prefs.languages.find(({ id }) => id === $("language").value);
 const speechBlocked = () => usesWhisper() && languageEntry()?.whisper === false;
@@ -49,7 +52,7 @@ const canSpeak = () =>
   !speechBlocked() &&
   (choices.some((m) => m.id === modelId() && m.audio) ||
     selected() === "api" ||
-    (["ollama", "vercel"].includes(selected()) && localSpeech));
+    (["ollama", "vercel", "aios"].includes(selected()) && localSpeech));
 
 function loadLanguages() {
   $("language").replaceChildren(
@@ -167,7 +170,8 @@ function refreshVoice() {
   $("voiceNote").textContent =
     selected() === "minicpm"
       ? "Starts streaming mic audio and screen images to the local MiniCPM server when Opensky opens."
-      : localProviders.includes(selected()) || selected() === "vercel"
+      : localProviders.includes(selected()) ||
+          ["vercel", "aios"].includes(selected())
         ? "Starts the microphone on launch. Whisper transcribes speech locally. Your selected vision model gets text and screen images as needed."
         : live
           ? "Opening Opensky will stream your mic and primary screen to " +
@@ -221,7 +225,8 @@ async function loadProvider(login = false, detect = false, refresh = false) {
   warning();
   $("api").hidden = !cred;
   $("plan").hidden = id !== "chatgpt";
-  $("localPanel").hidden = !localProviders.includes(id) && id !== "vercel";
+  $("localPanel").hidden =
+    !localProviders.includes(id) && !["vercel", "aios"].includes(id);
   localSpeech = false;
   $("notice").textContent = descriptions[id];
   $("fallback").hidden = true;
@@ -230,7 +235,8 @@ async function loadProvider(login = false, detect = false, refresh = false) {
     ? "Finish signing in in your browser…"
     : "Checking ChatGPT…";
   if (cred && !refresh) {
-    $("keyLabel").textContent = names[id] + " API key";
+    $("keyLabel").textContent =
+      names[id] + (id === "aios" ? " device token" : " API key");
     $("key").disabled = !!cred.env;
     $("key").placeholder = cred.env
       ? "Using " + cred.env
@@ -238,11 +244,13 @@ async function loadProvider(login = false, detect = false, refresh = false) {
         ? "Saved in your key store"
         : id === "vercel"
           ? "Paste your AI Gateway key"
-          : id === "gemini"
-            ? "Paste your Google AI Studio key"
-            : id === "openrouter" || id === "routerlive"
-              ? "sk-or-…"
-              : "sk-…";
+          : id === "aios"
+            ? "Paste your AIOS device token"
+            : id === "gemini"
+              ? "Paste your Google AI Studio key"
+              : id === "openrouter" || id === "routerlive"
+                ? "sk-or-…"
+                : "sk-…";
     $("remove").hidden = !cred.saved || !!cred.env;
   }
   if (prefs.liveModels[id]) {
@@ -258,6 +266,19 @@ async function loadProvider(login = false, detect = false, refresh = false) {
       ],
       true,
     );
+    return;
+  }
+  if (id === "aios") {
+    $("localState").textContent = "Checking local Whisper…";
+    populate([]);
+    const result = await sky.invoke("aiosStatus");
+    if (ticket !== generation) return;
+    localSpeech = result.speech;
+    $("localState").textContent =
+      result.server +
+      (localSpeech ? " · Whisper ready" : " · Text only until Whisper runs");
+    populate([{ id: "kernel" }]);
+    $("modelList").options[0].text = "Chosen by your AIOS kernel";
     return;
   }
   if (id === "vercel") {
