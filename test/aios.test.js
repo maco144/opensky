@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const { Aios, answerOf, socketUrl } = require("../app/aios");
+const { Aios, answerOf, pauseAnswerOf, socketUrl } = require("../app/aios");
 const { saveConfig, readKey, defaults } = require("../app/providers");
 
 const FRAME = "data:image/jpeg;base64,AA==";
@@ -235,7 +235,8 @@ test("while the kernel thinks, moving the pointer is not taking over", async () 
   const rid = k.of("desktop_turn")[0].request_id;
   k.say({ type: "desktop_status", request_id: rid, text: "Thinking…" });
   await tick();
-  assert.deepEqual(armed.at(-1), { pointer: false });
+  // A just-clicked Yes button leaves the bar focused: that is not taking over either.
+  assert.deepEqual(armed.at(-1), { pointer: false, bar: false });
 });
 
 test("a device with UI Automation says so, and answers state requests", async () => {
@@ -391,6 +392,82 @@ test("yes to all is sent as all, and the buttons show only while an approval wai
   k.say({ type: "desktop_turn_done", request_id: rid, ok: true, text: "Done" });
   await tick();
   assert.equal(shown.at(-1), false);
+});
+
+test("taking over pauses the turn; continue carries it on, and nothing is lost", async () => {
+  // 12-15, Alex: the pause "misfires … and then loses track of what was happening".
+  const shown = [];
+  const { c, log } = client({ pausing: (on) => shown.push(on) });
+  await c.ask("write hello in notepad");
+  const k = Kernel.last;
+  const rid = k.of("desktop_turn")[0].request_id;
+  assert.equal(c.pause("a key is down"), true);
+  assert.deepEqual(k.of("desktop_pause").at(-1), {
+    type: "desktop_pause",
+    request_id: rid,
+    reason: "a key is down",
+  });
+  k.say({ type: "desktop_paused", request_id: rid, reason: "a key is down" });
+  await tick();
+  assert.deepEqual(shown, [true]);
+  c.interrupt(); // typing in the bar is not a second takeover
+  assert.equal(k.of("desktop_cancel").length, 0);
+  await c.ask("continue");
+  assert.deepEqual(k.of("desktop_resume").at(-1), {
+    type: "desktop_resume",
+    request_id: rid,
+  });
+  assert.equal(k.of("desktop_turn").length, 1, "the same turn, not a new one");
+  assert.equal(c.settling, true, "the next look waits for the bar to let go");
+  assert.deepEqual(shown, [true, false]);
+  k.say({
+    type: "desktop_turn_done",
+    request_id: rid,
+    ok: true,
+    text: "Wrote hello.",
+  });
+  await tick();
+  assert.deepEqual(log.done, ["Wrote hello."]);
+});
+
+test("a paused turn stops on stop, and anything else is a new request", async () => {
+  const { c, log } = client();
+  await c.ask("scroll down");
+  const k = Kernel.last;
+  const rid = k.of("desktop_turn")[0].request_id;
+  k.say({
+    type: "desktop_paused",
+    request_id: rid,
+    reason: "you moved the pointer",
+  });
+  await tick();
+  await c.ask("stop");
+  assert.deepEqual(k.of("desktop_cancel").at(-1), {
+    type: "desktop_cancel",
+    request_id: rid,
+  });
+  assert.match(log.done.at(-1), /^Stopped/);
+
+  await c.ask("open notepad");
+  const rid2 = k.of("desktop_turn").at(-1).request_id;
+  k.say({ type: "desktop_paused", request_id: rid2, reason: "a key is down" });
+  await tick();
+  const cancels = k.of("desktop_cancel").length;
+  await c.ask("open calculator instead");
+  assert.equal(k.of("desktop_turn").length, 3);
+  assert.equal(
+    k.of("desktop_cancel").length,
+    cancels,
+    "AIOS replaces the paused turn itself",
+  );
+});
+
+test("continue and stop, said the way people say them", () => {
+  for (const w of ["continue", "Go on.", "resume", "keep going", "yes"])
+    assert.equal(pauseAnswerOf(w), "continue", w);
+  for (const w of ["stop", "Cancel", "never mind", "no"])
+    assert.equal(pauseAnswerOf(w), "stop", w);
+  assert.equal(pauseAnswerOf("open calculator"), null);
 });
 
 test("the AIOS token saves to the key store, and the environment wins", () => {

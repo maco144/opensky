@@ -364,15 +364,20 @@ function arm(options = {}) {
       const why =
         options.pointer !== false && moved(current)
           ? "you moved the pointer"
-          : driver.typing()
+          : driver.typing() && !(options.bar === false && bar.isFocused())
             ? "a key is down"
-            : bar.isFocused()
+            : options.bar !== false && bar.isFocused()
               ? "the bar has focus"
               : "";
-      if (why) {
-        live?.interrupt();
-        finish("Paused · You took control (" + why + ")");
+      if (!why) return;
+      // AIOS holds a paused turn for "continue"; other connections end it.
+      if (live?.pause) {
+        disarm();
+        live.pause(why);
+        return;
       }
+      live?.interrupt();
+      finish("Paused · You took control (" + why + ")");
     },
     driver.hypr ? 140 : 45,
   ));
@@ -460,26 +465,43 @@ async function act(steps, localOnly = false) {
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
     result = "";
-  const check = async () => {
+  const batch = validate(steps);
+  let done = 0;
+  // Keys go to the window in front wherever the pointer is: before a key step only a
+  // deliberate move counts, not a nudge of the mouse. Pointer steps stay strict.
+  const keySlack = 120;
+  const check = async (pointerStep = true) => {
     const current = await cursor();
     if (token !== epoch) throw Error("Cancelled");
-    const why = movedDuringAction(mode, last, current)
+    const moved = pointerStep
+      ? movedDuringAction(mode, last, current)
+      : Math.hypot(current.x - last.x, current.y - last.y) > keySlack;
+    const why = moved
       ? "you moved the pointer"
       : bar.isFocused()
         ? "the bar has focus"
         : driver.typing()
           ? "a key is down"
           : "";
-    if (why) throw Error("Paused · You took control (" + why + ")");
+    if (why)
+      throw Error(
+        "Paused · You took control (" +
+          why +
+          ")" +
+          (batch.length > 1
+            ? " · after " + done + " of " + batch.length + " steps"
+            : ""),
+      );
     return current;
   };
-  for (const s of validate(steps)) {
+  for (const [index, s] of batch.entries()) {
+    done = index; // steps finished before this one (early continues skip a counter at the end)
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
     const pointerInput = a.includes("click") || a === "scroll";
     let observed;
     if (!["label", "line", "box", "open", "record"].includes(a))
-      observed = await check();
+      observed = await check(pointerInput || a === "move");
     status(a.replaceAll("_", " ") + "…");
     if (["label", "box", "line"].includes(a)) {
       mark(s);
@@ -675,6 +697,7 @@ function connect() {
     arm,
     disarm,
     asking: (on) => ui("approval", !!on),
+    pausing: (on) => ui("paused", !!on),
     ...(uia ? { state: (query) => uia.snapshot(query) } : {}),
     // After a typed yes: hand focus back and let the keys come up before acting.
     settle: async () => {
