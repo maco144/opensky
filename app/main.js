@@ -660,6 +660,7 @@ function connect() {
     },
     arm,
     disarm,
+    asking: (on) => ui("approval", !!on),
     // After a typed yes: hand focus back and let the keys come up before acting.
     settle: async () => {
       await release();

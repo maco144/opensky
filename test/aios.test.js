@@ -271,6 +271,53 @@ test("yes and no, said the way people say them", () => {
     assert.equal(answerOf(s), false, s);
   for (const s of ["yes and also delete it", "maybe", ""])
     assert.equal(answerOf(s), null, s);
+  for (const s of [
+    "Yes to all.",
+    "yes all",
+    "all",
+    "Hey Opensky, yes to everything",
+  ])
+    assert.equal(answerOf(s), "all", s);
+});
+
+test("yes to all is sent as all, and the buttons show only while an approval waits", async () => {
+  const shown = [];
+  const { c } = client({ asking: (on) => shown.push(on) });
+  await c.ask("write hello in notepad");
+  const k = Kernel.last;
+  const rid = k.of("desktop_turn")[0].request_id;
+  k.say({
+    type: "desktop_approval",
+    request_id: rid,
+    approval_id: "ap3",
+    summary: "open notepad",
+  });
+  await tick();
+  assert.deepEqual(shown, [true]);
+  await c.ask("yes to all");
+  assert.deepEqual(k.of("desktop_approval_response").at(-1), {
+    type: "desktop_approval_response",
+    approval_id: "ap3",
+    approved: true,
+    all: true,
+  });
+  assert.deepEqual(shown, [true, false]);
+  k.say({
+    type: "desktop_approval",
+    request_id: rid,
+    approval_id: "ap4",
+    summary: "type",
+  });
+  await tick();
+  await c.ask("yes");
+  assert.equal(
+    k.of("desktop_approval_response").at(-1).all,
+    undefined,
+    "a plain yes is one batch",
+  );
+  k.say({ type: "desktop_turn_done", request_id: rid, ok: true, text: "Done" });
+  await tick();
+  assert.equal(shown.at(-1), false);
 });
 
 test("the AIOS token saves to the key store, and the environment wins", () => {

@@ -30,6 +30,9 @@ const platformName = { darwin: "mac", win32: "windows", linux: "linux" };
 const yes =
   /^(?:yes|yeah|yep|yup|sure|ok|okay|approve|approved|go ahead|do it|go|confirm)$/;
 const no = /^(?:no|nope|deny|denied|don'?t|stop|cancel|never mind)$/;
+// Yes to this batch and every later one in the same request.
+const all =
+  /^(?:yes to all|yes all|all|approve all|yes for all|yes to everything|yes for the rest|yes to the rest)$/;
 function answerOf(input) {
   const text = String(input || "")
     .trim()
@@ -38,7 +41,13 @@ function answerOf(input) {
     .replace(/\s+/g, " ")
     .replace(/^(?:hey opensky |opensky )/, "")
     .replace(/ please$/, "");
-  return yes.test(text) ? true : no.test(text) ? false : null;
+  return all.test(text)
+    ? "all"
+    : yes.test(text)
+      ? true
+      : no.test(text)
+        ? false
+        : null;
 }
 
 class Aios {
@@ -184,17 +193,22 @@ class Aios {
       this.status(
         "Approve? " +
           String(msg.summary || msg.tool_name).slice(0, 160) +
-          " · say or type yes / no",
+          " · yes, yes to all or no",
       );
+      this.asking?.(true);
       return;
     }
     if (type === "desktop_approval_closed") {
-      if (msg.approval_id === this.approval) this.approval = null;
+      if (msg.approval_id === this.approval) {
+        this.approval = null;
+        this.asking?.(false);
+      }
       return;
     }
     if (type === "desktop_turn_done") {
       this.turn = null;
       this.approval = null;
+      this.asking?.(false);
       if (msg.cancelled) return;
       const text = String(msg.text || (msg.ok ? "Done" : "Stopped"));
       return this.done(text.slice(0, 2000));
@@ -202,16 +216,25 @@ class Aios {
   }
 
   // ── a request ───────────────────────────────────────────────────────────
-  respond(approved) {
+  respond(answer) {
     const id = this.approval;
+    const approved = answer !== false;
     this.approval = null;
+    this.asking?.(false);
     this.settling = approved;
     this.send({
       type: "desktop_approval_response",
       approval_id: id,
       approved,
+      ...(answer === "all" ? { all: true } : {}),
     });
-    this.status(approved ? "Approved · working…" : "Denied");
+    this.status(
+      answer === "all"
+        ? "Approved for the rest of this request · working…"
+        : approved
+          ? "Approved · working…"
+          : "Denied",
+    );
   }
   async ask(text, audio) {
     try {
@@ -231,7 +254,7 @@ class Aios {
     if (this.approval) {
       const answer = answerOf(text);
       if (answer === null)
-        return this.status("Waiting for your yes or no · " + text);
+        return this.status("Waiting for yes, yes to all or no · " + text);
       return this.respond(answer);
     }
     if (audio) {
