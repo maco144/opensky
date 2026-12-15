@@ -225,6 +225,19 @@ test("after a typed yes, the approved batch waits for the keys to come up", asyn
   );
 });
 
+test("while the kernel thinks, moving the pointer is not taking over", async () => {
+  // 12-15: after clicking Yes to all, moving the mouse off the button paused the
+  // request while the model looked at the opened Notepad.
+  const armed = [];
+  const { c } = client({ arm: (o) => armed.push(o) });
+  await c.ask("open notepad");
+  const k = Kernel.last;
+  const rid = k.of("desktop_turn")[0].request_id;
+  k.say({ type: "desktop_status", request_id: rid, text: "Thinking…" });
+  await tick();
+  assert.deepEqual(armed.at(-1), { pointer: false });
+});
+
 test("stopping a turn tells the kernel", async () => {
   const { c, log } = client();
   await c.ask("open the calculator");

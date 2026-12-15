@@ -183,7 +183,7 @@ class Aios {
     if (type === "desktop_status") {
       if (this.approval) return;
       this.status(String(msg.text || "").slice(0, 200));
-      if (/^Thinking/.test(msg.text)) this.arm();
+      if (/^Thinking/.test(msg.text)) this.arm({ pointer: false });
       return;
     }
     if (type === "desktop_approval") {
