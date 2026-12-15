@@ -238,6 +238,37 @@ test("while the kernel thinks, moving the pointer is not taking over", async () 
   assert.deepEqual(armed.at(-1), { pointer: false });
 });
 
+test("a device with UI Automation says so, and answers state requests", async () => {
+  const asked = [];
+  const { c } = client({
+    state: async (q) => {
+      asked.push(q);
+      return {
+        foreground: { title: "Untitled - Notepad", process: "Notepad" },
+      };
+    },
+  });
+  await c.connected();
+  const k = Kernel.last;
+  assert.equal(k.sent[1].capabilities.desktop_state, true);
+  k.say({
+    type: "desktop_state_request",
+    request_id: "s1",
+    controls: 0,
+    expect: "hi",
+  });
+  await tick();
+  assert.deepEqual(asked, [{ controls: 0, expect: "hi" }]);
+  assert.deepEqual(k.of("desktop_state")[0], {
+    type: "desktop_state",
+    request_id: "s1",
+    state: { foreground: { title: "Untitled - Notepad", process: "Notepad" } },
+  });
+  const { c: plain } = client();
+  await plain.connected();
+  assert.equal(Kernel.last.sent[1].capabilities.desktop_state, false);
+});
+
 test("stopping a turn tells the kernel", async () => {
   const { c, log } = client();
   await c.ask("open the calculator");

@@ -103,6 +103,7 @@ async function account(login) {
 }
 ipcMain.handle("account", (_, login) => account(login));
 const shortcuts = new LocalCommands();
+const uia = process.platform === "win32" ? new (require("./uia").Uia)() : null;
 const linux = process.platform === "linux";
 const driver = linux ? require("./linux").linux() : require("./native");
 // Keep overlay bounds and input transparency under XWayland. Hyprland handles
@@ -674,6 +675,7 @@ function connect() {
     arm,
     disarm,
     asking: (on) => ui("approval", !!on),
+    ...(uia ? { state: (query) => uia.snapshot(query) } : {}),
     // After a typed yes: hand focus back and let the keys come up before acting.
     settle: async () => {
       await release();
@@ -965,6 +967,7 @@ else
     });
   });
 app.on("will-quit", () => {
+  uia?.close();
   live?.close();
   auth?.close();
   globalShortcut.unregisterAll();

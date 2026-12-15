@@ -1,0 +1,117 @@
+const test = require("node:test");
+const assert = require("node:assert");
+const { EventEmitter } = require("node:events");
+const { Uia, clean } = require("../app/uia");
+
+// A PowerShell helper that answers like the real one.
+function fakeSpawn(answer, log = []) {
+  return (cmd, args) => {
+    log.push({ cmd, args });
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.kill = () => child.emit("exit");
+    child.stdin = {
+      write(line) {
+        const req = JSON.parse(line);
+        const reply = answer(req);
+        if (reply !== undefined)
+          setImmediate(() =>
+            child.stdout.emit("data", JSON.stringify(reply) + "\n"),
+          );
+      },
+    };
+    setImmediate(() => child.stdout.emit("data", '{"ready":true}\n'));
+    return child;
+  };
+}
+
+test("one warm helper, started with an encoded script, answers each reading", async () => {
+  const log = [];
+  const uia = new Uia(
+    fakeSpawn(
+      (req) => ({
+        foreground: { title: "Untitled - Notepad", process: "Notepad", pid: 7 },
+        focused: {
+          type: "Document",
+          name: "Text editor",
+          password: false,
+          length: 0,
+          contains: req.expect === "" ? undefined : true,
+        },
+        controls: [],
+      }),
+      log,
+    ),
+  );
+  const a = await uia.snapshot();
+  const b = await uia.snapshot({ expect: "hello world" });
+  assert.equal(log.length, 1, "started once");
+  assert.equal(log[0].cmd, "powershell.exe");
+  assert.ok(log[0].args.includes("-EncodedCommand"));
+  assert.deepEqual(a.foreground, {
+    title: "Untitled - Notepad",
+    process: "Notepad",
+  });
+  assert.equal(a.focused.length, 0);
+  assert.equal(b.focused.contains, true);
+  uia.close();
+});
+
+test("a hung reading fails and the next one starts a fresh helper", async () => {
+  const log = [];
+  let hang = true;
+  const uia = new Uia(
+    fakeSpawn(
+      () =>
+        hang
+          ? undefined
+          : { foreground: { title: "x", process: "y" }, controls: [] },
+      log,
+    ),
+    50,
+  );
+  await assert.rejects(uia.snapshot(), /did not answer/);
+  hang = false;
+  const ok = await uia.snapshot();
+  assert.equal(ok.foreground.process, "y");
+  assert.equal(log.length, 2);
+  uia.close();
+});
+
+test("only typed, capped fields leave, never a password field's name, never off-screen controls", () => {
+  const out = clean({
+    foreground: {
+      title: "t".repeat(500),
+      process: "Notepad",
+      pid: 3,
+      extra: "x",
+    },
+    focused: {
+      type: "Edit",
+      name: "Password",
+      password: true,
+      length: 9,
+      tail: "secret",
+    },
+    controls: [
+      { type: "Button", name: "Save", x: 10, y: 20, w: 30, h: 40 },
+      {
+        type: "TabItem",
+        name: "Other monitor",
+        x: -900,
+        y: -500,
+        w: 50,
+        h: 40,
+      },
+      { type: "Button", name: "", x: 1, y: 1, w: 1, h: 1 },
+    ],
+  });
+  assert.equal(out.foreground.title.length, 200);
+  assert.equal(out.foreground.pid, undefined);
+  assert.equal(out.focused.name, "");
+  assert.equal(out.focused.tail, undefined);
+  assert.deepEqual(
+    out.controls.map((c) => c.name),
+    ["Save"],
+  );
+});
