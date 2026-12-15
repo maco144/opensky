@@ -111,6 +111,7 @@ function windows() {
   const active = lib.func("void *GetForegroundWindow()");
   const focus = lib.func("int SetForegroundWindow(void *)");
   const held = lib.func("int16_t GetAsyncKeyState(int)");
+  const typingPace = 10;
   function key(code, down, unicode = false) {
     const b = Buffer.alloc(40);
     b.writeUInt32LE(1);
@@ -134,9 +135,14 @@ function windows() {
     },
     scroll: (dy) => mouse(2048, 0, 0, -dy >>> 0, 0),
     key: (code, down) => key(code, down),
-    type(value) {
-      for (let i = 0; i < value.length; i++)
+    // Windows 11 Notepad reads a unicode packet's character late: sent back to
+    // back, "hello world" arrived as "hello ddddd" (and batching them in one
+    // SendInput was worse). Ten clean runs at 10 ms a character; 5 ms dropped one.
+    async type(value) {
+      for (let i = 0; i < value.length; i++) {
         for (const down of [true, false]) key(value.charCodeAt(i), down, true);
+        await new Promise((r) => setTimeout(r, typingPace));
+      }
     },
   };
 }
