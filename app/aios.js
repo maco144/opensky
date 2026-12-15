@@ -10,7 +10,7 @@
 //
 // Wire (JSON over the socket):
 //   → auth {token}, register {node_id, capabilities: {desktop: true, desktop_state, runtime: "opensky"}}
-//   ← desktop_state_request {controls?, expect?}               → desktop_state {state} (Windows UI Automation)
+//   ← desktop_state_request {controls?, expect?, find?}               → desktop_state {state} (Windows UI Automation)
 //   → desktop_turn {request_id, text, frame, platform}   ← desktop_status {text}
 //   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame}
 //   ← desktop_act {request_id, steps}                    → desktop_act_result {request_id, ok, result|error}
@@ -153,9 +153,15 @@ class Aios {
     if (type === "desktop_state_request") {
       let state = null;
       try {
+        // After a yes the bar is still in front; read the window the person was working in.
+        if (this.settling) {
+          this.settling = false;
+          await this.settle?.();
+        }
         state = await this.state({
           controls: msg.controls,
           expect: msg.expect,
+          find: msg.find,
         });
       } catch {}
       return this.send({ type: "desktop_state", request_id: rid, state });

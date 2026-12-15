@@ -258,7 +258,7 @@ test("a device with UI Automation says so, and answers state requests", async ()
     expect: "hi",
   });
   await tick();
-  assert.deepEqual(asked, [{ controls: 0, expect: "hi" }]);
+  assert.deepEqual(asked, [{ controls: 0, expect: "hi", find: undefined }]);
   assert.deepEqual(k.of("desktop_state")[0], {
     type: "desktop_state",
     request_id: "s1",
@@ -267,6 +267,35 @@ test("a device with UI Automation says so, and answers state requests", async ()
   const { c: plain } = client();
   await plain.connected();
   assert.equal(Kernel.last.sent[1].capabilities.desktop_state, false);
+});
+
+test("after a yes, the first state reading waits for focus to leave the bar", async () => {
+  const order = [];
+  const { c } = client({
+    settle: async () => order.push("settle"),
+    state: async (q) => {
+      order.push("state:" + q.find);
+      return {
+        foreground: { title: "Calculator", process: "ApplicationFrameHost" },
+      };
+    },
+  });
+  await c.ask("click seven");
+  const k = Kernel.last;
+  const rid = k.of("desktop_turn")[0].request_id;
+  k.say({
+    type: "desktop_approval",
+    request_id: rid,
+    approval_id: "ap5",
+    summary: 'click "Seven"',
+  });
+  await tick();
+  await c.ask("yes");
+  k.say({ type: "desktop_state_request", request_id: "s2", find: "Seven" });
+  await tick();
+  k.say({ type: "desktop_state_request", request_id: "s3", find: "Plus" });
+  await tick();
+  assert.deepEqual(order, ["settle", "state:Seven", "state:Plus"]);
 });
 
 test("stopping a turn tells the kernel", async () => {

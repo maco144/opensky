@@ -114,4 +114,46 @@ test("only typed, capped fields leave, never a password field's name, never off-
     out.controls.map((c) => c.name),
     ["Save"],
   );
+  assert.equal(
+    out.matches,
+    undefined,
+    "no matches unless a name was asked for",
+  );
+  const found = clean({
+    foreground: { title: "Calculator", process: "ApplicationFrameHost" },
+    matches: [
+      {
+        type: "Button",
+        name: "Seven",
+        enabled: true,
+        exact: true,
+        x: 100,
+        y: 600,
+        w: 80,
+        h: 60,
+      },
+      {
+        type: "Button",
+        name: "Off screen",
+        enabled: true,
+        exact: true,
+        x: -50,
+        y: 0,
+        w: 10,
+        h: 10,
+      },
+    ],
+  });
+  assert.deepEqual(found.matches, [
+    {
+      type: "Button",
+      name: "Seven",
+      enabled: true,
+      exact: true,
+      x: 100,
+      y: 600,
+      w: 80,
+      h: 60,
+    },
+  ]);
 });

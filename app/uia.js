@@ -68,12 +68,13 @@ class Uia {
       if (w) w.resolve(msg);
     }
   }
-  async snapshot({ controls = 0, expect = "" } = {}) {
+  async snapshot({ controls = 0, expect = "", find = "" } = {}) {
     await this.start();
     const request = {
       id: ++this.id,
       controls: Math.max(0, Math.min(60, controls | 0)),
       expect: typeof expect === "string" ? expect.slice(0, 5000) : "",
+      find: typeof find === "string" ? find.slice(0, 120) : "",
     };
     const answer = await new Promise((resolve, reject) => {
       const entry = { resolve, reject };
@@ -124,6 +125,29 @@ function clean(a) {
               : {}),
           }
         : null,
+    ...(Array.isArray(a.matches)
+      ? {
+          matches: a.matches
+            .slice(0, 10)
+            .map((c) => ({
+              type: str(c.type, 40),
+              name: str(c.name, 80),
+              enabled: c.enabled !== false,
+              exact: c.exact === true,
+              x: int(c.x),
+              y: int(c.y),
+              w: int(c.w),
+              h: int(c.h),
+            }))
+            .filter(
+              (c) =>
+                c.name &&
+                [c.x, c.y, c.w, c.h].every(
+                  (v) => v !== null && v >= 0 && v <= 1000,
+                ),
+            ),
+        }
+      : {}),
     controls: (Array.isArray(a.controls) ? a.controls : [])
       .slice(0, 60)
       .map((c) => ({
