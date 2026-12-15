@@ -9,7 +9,8 @@
 // leave this computer, and with local Whisper neither does your voice.
 //
 // Wire (JSON over the socket):
-//   → auth {token}, register {node_id, capabilities: {desktop: true, runtime: "opensky"}}
+//   → auth {token}, register {node_id, capabilities: {desktop: true, desktop_state, runtime: "opensky"}}
+//   ← desktop_state_request {controls?, expect?}               → desktop_state {state} (Windows UI Automation)
 //   → desktop_turn {request_id, text, frame, platform}   ← desktop_status {text}
 //   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame}
 //   ← desktop_act {request_id, steps}                    → desktop_act_result {request_id, ok, result|error}
@@ -104,6 +105,8 @@ class Aios {
           node_id: this.nodeId,
           capabilities: {
             desktop: true,
+            // Windows UI Automation: what is in front and focused, read as data.
+            desktop_state: typeof this.state === "function",
             runtime: "opensky",
             name: os.hostname().slice(0, 64),
           },
@@ -147,6 +150,16 @@ class Aios {
   async receive(msg) {
     const { type, request_id: rid } = msg;
     if (type === "ping") return this.send({ type: "pong" });
+    if (type === "desktop_state_request") {
+      let state = null;
+      try {
+        state = await this.state({
+          controls: msg.controls,
+          expect: msg.expect,
+        });
+      } catch {}
+      return this.send({ type: "desktop_state", request_id: rid, state });
+    }
     if (type === "desktop_frame_request") {
       const frame = await this.frame().catch(() => "");
       return this.send({ type: "desktop_frame", request_id: rid, frame });
