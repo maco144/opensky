@@ -271,9 +271,12 @@ async function loadProvider(login = false, detect = false, refresh = false) {
   if (id === "aios") {
     $("localState").textContent = "Checking local Whisper…";
     populate([]);
-    const result = await sky.invoke("aiosStatus");
+    const result = (await sky.invoke("aiosStatus").catch(() => null)) || {
+      server: "AIOS",
+      speech: false,
+    };
     if (ticket !== generation) return;
-    localSpeech = result.speech;
+    localSpeech = !!result.speech;
     $("localState").textContent =
       result.server +
       (localSpeech ? " · Whisper ready" : " · Text only until Whisper runs");
