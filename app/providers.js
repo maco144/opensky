@@ -1,11 +1,13 @@
 const { languageCode } = require("./languages");
 const { localModel, studioId } = require("./local-services");
+const { tokenFile } = require("./aios-token");
 const names = {
   api: "OpenAI",
   vercel: "Vercel AI Gateway",
   openrouter: "OpenRouter",
   routerlive: "OpenRouter",
   gemini: "Google Gemini",
+  aios: "AIOS",
 };
 const slots = {
   api: "secret",
@@ -13,6 +15,7 @@ const slots = {
   openrouter: "routerSecret",
   routerlive: "routerSecret",
   gemini: "geminiSecret",
+  aios: "aiosSecret",
 };
 const variables = {
   api: "OPENAI_API_KEY",
@@ -20,6 +23,7 @@ const variables = {
   openrouter: "OPENROUTER_API_KEY",
   routerlive: "OPENROUTER_API_KEY",
   gemini: "GEMINI_API_KEY",
+  aios: "AIOS_TOKEN",
 };
 const liveModels = {
   gemini: ["gemini-4-live", "gemini-3.8-live"],
@@ -35,6 +39,7 @@ const defaults = {
   studio: "",
   minicpm: "MiniCPM-o 4.5",
   chatgpt: "",
+  aios: "kernel",
 };
 
 // Keep an explicit choice, including a subscription or local model, across launches.
@@ -57,7 +62,11 @@ function credentials(config, env = process.env) {
       id,
       {
         saved: Boolean(config[slots[id]]),
-        env: env[variables[id]] ? variables[id] : null,
+        env: env[variables[id]]
+          ? variables[id]
+          : id === "aios" && !config[slots[id]] && tokenFile()
+            ? tokenFile().label
+            : null,
       },
     ]),
   );
@@ -67,7 +76,8 @@ function readKey(id, config, storage, env = process.env) {
   const value = config[slots[id]];
   return (
     env[variables[id]] ||
-    (value ? storage.decryptString(Buffer.from(value, "base64")) : "")
+    (value ? storage.decryptString(Buffer.from(value, "base64")) : "") ||
+    (id === "aios" ? tokenFile()?.read() || "" : "")
   );
 }
 function saveConfig(config, prefs, storage, env = process.env) {
@@ -128,7 +138,12 @@ function saveConfig(config, prefs, storage, env = process.env) {
         );
       next[slot] = storage.encryptString(key).toString("base64");
     }
-    if (!env[variables[id]] && !next[slot] && !remove)
+    if (
+      !env[variables[id]] &&
+      !next[slot] &&
+      !remove &&
+      !(id === "aios" && tokenFile())
+    )
       throw Error("Enter your " + names[id] + " API key.");
     if (remove && !key) next.autoListen = false;
   }

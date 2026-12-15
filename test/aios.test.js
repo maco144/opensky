@@ -1,0 +1,246 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const { Aios, answerOf, socketUrl } = require("../app/aios");
+const { saveConfig, readKey, defaults } = require("../app/providers");
+
+const FRAME = "data:image/jpeg;base64,AA==";
+
+// The kernel end of the local-node socket.
+class Kernel extends EventEmitter {
+  static last;
+  constructor(url) {
+    super();
+    Kernel.last = this;
+    this.url = url;
+    this.readyState = 1;
+    this.sent = [];
+    queueMicrotask(() => this.emit("open"));
+  }
+  send(raw) {
+    const msg = JSON.parse(raw);
+    this.sent.push(msg);
+    if (msg.type === "register")
+      queueMicrotask(() =>
+        this.emit(
+          "message",
+          JSON.stringify({ type: "registered", node_id: msg.node_id }),
+        ),
+      );
+  }
+  say(msg) {
+    this.emit("message", JSON.stringify(msg));
+  }
+  close() {
+    this.readyState = 3;
+    this.emit("close", 1000, Buffer.alloc(0));
+  }
+  of(type) {
+    return this.sent.filter((m) => m.type === type);
+  }
+}
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+function client(overrides = {}) {
+  const log = { acts: [], done: [], status: [], errors: [], cancels: 0 };
+  const c = new Aios(
+    "device-token",
+    {
+      preferences: "",
+      language: "auto",
+      arm() {},
+      disarm() {},
+      preview() {},
+      cancel() {
+        log.cancels++;
+      },
+      status: (t) => log.status.push(t),
+      frame: async () => FRAME,
+      act: async (steps) => {
+        log.acts.push(steps);
+        return "Done";
+      },
+      error: (m) => log.errors.push(m),
+      done: (m) => log.done.push(m),
+      ...overrides,
+    },
+    Kernel,
+  );
+  return { c, log };
+}
+
+test("registers as a desktop device with its token in the first message, never the URL", async () => {
+  const { c } = client();
+  await c.connected();
+  const k = Kernel.last;
+  assert.equal(k.url, "wss://eudaimonia.win/api/v1/local-node/ws");
+  assert.doesNotMatch(k.url, /token/);
+  assert.deepEqual(k.sent[0], { type: "auth", token: "device-token" });
+  assert.equal(k.sent[1].type, "register");
+  assert.equal(k.sent[1].capabilities.desktop, true);
+  assert.equal(
+    socketUrl("http://localhost:8000"),
+    "ws://localhost:8000/api/v1/local-node/ws",
+  );
+});
+
+test("a request becomes a desktop turn with the screen, and the answer ends it", async () => {
+  const { c, log } = client();
+  await c.ask("what is on my screen");
+  const k = Kernel.last;
+  const [turn] = k.of("desktop_turn");
+  assert.equal(turn.text, "what is on my screen");
+  assert.equal(turn.frame, FRAME);
+  k.say({
+    type: "desktop_turn_done",
+    request_id: turn.request_id,
+    ok: true,
+    text: "A terminal.",
+  });
+  await tick();
+  assert.deepEqual(log.done, ["A terminal."]);
+});
+
+test("the kernel's batch is validated here again before it runs", async () => {
+  const { c, log } = client();
+  await c.connected();
+  const k = Kernel.last;
+  k.say({
+    type: "desktop_act",
+    request_id: "a1",
+    steps: [{ action: "scroll", dy: 300 }],
+  });
+  k.say({
+    type: "desktop_act",
+    request_id: "a2",
+    steps: [{ action: "click", x: 5000, y: 1 }],
+  });
+  await tick();
+  assert.deepEqual(log.acts, [[{ action: "scroll", dy: 300 }]]);
+  const byId = (id) =>
+    k.of("desktop_act_result").find((m) => m.request_id === id);
+  const [ok, bad] = [byId("a1"), byId("a2")];
+  assert.deepEqual([ok.request_id, ok.ok], ["a1", true]);
+  assert.deepEqual(
+    [bad.request_id, bad.ok, bad.error],
+    ["a2", false, "Invalid position"],
+  );
+});
+
+test("taking over during a batch is reported to the kernel", async () => {
+  const { c } = client({
+    act: async () => {
+      throw Error("Paused · You took control");
+    },
+  });
+  await c.connected();
+  Kernel.last.say({
+    type: "desktop_act",
+    request_id: "a1",
+    steps: [{ action: "click" }],
+  });
+  await tick();
+  assert.equal(
+    Kernel.last.of("desktop_act_result")[0].error,
+    "Paused · You took control",
+  );
+});
+
+test("an approval is answered yes or no, and reaching for the bar does not cancel it", async () => {
+  const { c, log } = client();
+  await c.ask("mute the call");
+  const k = Kernel.last;
+  const rid = k.of("desktop_turn")[0].request_id;
+  k.say({
+    type: "desktop_approval",
+    request_id: rid,
+    approval_id: "ap1",
+    summary: "click at 500,250",
+  });
+  await tick();
+  assert.match(log.status.at(-1), /^Approve\? click at 500,250/);
+  c.interrupt(); // the bar took focus
+  assert.equal(k.of("desktop_cancel").length, 0);
+  await c.ask("what?");
+  assert.equal(k.of("desktop_approval_response").length, 0, "not an answer");
+  await c.ask("Yes.");
+  assert.deepEqual(k.of("desktop_approval_response")[0], {
+    type: "desktop_approval_response",
+    approval_id: "ap1",
+    approved: true,
+  });
+  assert.equal(
+    k.of("desktop_turn").length,
+    1,
+    "an answer is not a new request",
+  );
+});
+
+test("stopping a turn tells the kernel", async () => {
+  const { c, log } = client();
+  await c.ask("open the calculator");
+  const k = Kernel.last;
+  c.interrupt();
+  assert.equal(
+    k.of("desktop_cancel")[0].request_id,
+    k.of("desktop_turn")[0].request_id,
+  );
+  assert.equal(log.cancels, 1);
+});
+
+test("a turn's messages are ignored once it has ended", async () => {
+  const { c, log } = client();
+  await c.ask("first");
+  const k = Kernel.last;
+  const rid = k.of("desktop_turn")[0].request_id;
+  c.interrupt();
+  k.say({ type: "desktop_approval", request_id: rid, approval_id: "late" });
+  k.say({
+    type: "desktop_turn_done",
+    request_id: rid,
+    ok: false,
+    text: "Stopped.",
+    cancelled: true,
+  });
+  await tick();
+  assert.deepEqual(log.done, []);
+  assert.equal(c.approval, null);
+});
+
+test("yes and no, said the way people say them", () => {
+  for (const s of [
+    "yes",
+    "Yes.",
+    "yeah",
+    "go ahead",
+    "Do it!",
+    "ok please",
+    "Hey Opensky, yes",
+  ])
+    assert.equal(answerOf(s), true, s);
+  for (const s of ["no", "Nope", "don't", "stop", "cancel"])
+    assert.equal(answerOf(s), false, s);
+  for (const s of ["yes and also delete it", "maybe", ""])
+    assert.equal(answerOf(s), null, s);
+});
+
+test("the AIOS token saves to the key store, and the environment wins", () => {
+  const storage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (s) => Buffer.from("enc:" + s),
+    decryptString: (b) => b.toString().slice(4),
+  };
+  const prefs = {
+    provider: "aios",
+    model: defaults.aios,
+    key: "eyJhbGciOi.example",
+    preferences: "",
+  };
+  const config = saveConfig({}, prefs, storage, {});
+  assert.equal(config.provider, "aios");
+  assert.equal(readKey("aios", config, storage, {}), "eyJhbGciOi.example");
+  assert.equal(
+    readKey("aios", config, storage, { AIOS_TOKEN: "from-env" }),
+    "from-env",
+  );
+});

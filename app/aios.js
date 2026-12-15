@@ -1,0 +1,276 @@
+// AIOS connection: your AIOS kernel decides, this computer acts.
+//
+// Opensky registers on the kernel's local-node socket as a desktop device. A request you
+// type or speak goes to the kernel as a desktop turn; the kernel's model looks at your
+// screen and proposes batches of steps. Every batch passes through the kernel's tool
+// gate and audit chain before it comes back here. A batch that clicks, types, presses
+// or opens waits for you: say or type "yes" or "no". Moving, scrolling and marking the
+// screen run without asking. Built-in commands ("scroll down", "open calculator") never
+// leave this computer, and with local Whisper neither does your voice.
+//
+// Wire (JSON over the socket):
+//   → auth {token}, register {node_id, capabilities: {desktop: true, runtime: "opensky"}}
+//   → desktop_turn {request_id, text, frame, platform}   ← desktop_status {text}
+//   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame}
+//   ← desktop_act {request_id, steps}                    → desktop_act_result {request_id, ok, result|error}
+//   ← desktop_approval {approval_id, summary}            → desktop_approval_response {approval_id, approved}
+//   → desktop_cancel {request_id}                        ← desktop_turn_done {request_id, ok, text}
+const os = require("node:os");
+const crypto = require("node:crypto");
+const WebSocket = require("ws");
+const { Speech } = require("./speech");
+const { validate, LocalCommands } = require("./commands");
+const { ready, transcribe } = require("./local-services");
+
+const server = () =>
+  (process.env.AIOS_URL || "https://eudaimonia.win").replace(/\/+$/, "");
+const socketUrl = (base) =>
+  base.replace(/^http/, "ws") + "/api/v1/local-node/ws";
+const platformName = { darwin: "mac", win32: "windows", linux: "linux" };
+const yes =
+  /^(?:yes|yeah|yep|yup|sure|ok|okay|approve|approved|go ahead|do it|go|confirm)$/;
+const no = /^(?:no|nope|deny|denied|don'?t|stop|cancel|never mind)$/;
+function answerOf(input) {
+  const text = String(input || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?,]+/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/^(?:hey opensky |opensky )/, "")
+    .replace(/ please$/, "");
+  return yes.test(text) ? true : no.test(text) ? false : null;
+}
+
+class Aios {
+  static label = "AIOS";
+  static rate = 16000;
+
+  constructor(token, callbacks, Socket = WebSocket) {
+    Object.assign(this, callbacks);
+    this.shortcuts ??= new LocalCommands();
+    this.token = token;
+    this.Socket = Socket;
+    this.base = server();
+    this.rate = this.constructor.rate;
+    this.nodeId = "opensky-" + crypto.randomBytes(6).toString("hex");
+    this.turn = null;
+    this.approval = null;
+    this.speech = new Speech(
+      () => {
+        this.interrupt();
+        this.status("Listening…");
+      },
+      (audio) => this.ask(null, audio),
+      this.prepare,
+      this.rate,
+    );
+    this.speech.pauseBlocks = 13;
+  }
+  voiceReady() {
+    return ready("whisper");
+  }
+  audio(data) {
+    this.speech.push(data);
+  }
+
+  // ── the socket ──────────────────────────────────────────────────────────
+  connected() {
+    if (this.opening) return this.opening;
+    if (!this.token) throw Error("Add your AIOS device token in Settings.");
+    this.opening = new Promise((resolve, reject) => {
+      const ws = new this.Socket(socketUrl(this.base), {
+        handshakeTimeout: 10000,
+        perMessageDeflate: false,
+      });
+      this.ws = ws;
+      let registered = false;
+      const timer = setTimeout(() => {
+        reject(Error("AIOS did not answer. Check AIOS_URL and your network."));
+        ws.close();
+      }, 15000);
+      ws.on("open", () => {
+        this.send({ type: "auth", token: this.token });
+        this.send({
+          type: "register",
+          node_id: this.nodeId,
+          capabilities: {
+            desktop: true,
+            runtime: "opensky",
+            name: os.hostname().slice(0, 64),
+          },
+        });
+      });
+      ws.on("message", (raw) => {
+        let msg;
+        try {
+          msg = JSON.parse(raw);
+        } catch {
+          return;
+        }
+        if (msg.type === "registered" && !registered) {
+          registered = true;
+          clearTimeout(timer);
+          resolve(ws);
+          return;
+        }
+        this.receive(msg).catch((e) => this.fail(e.message));
+      });
+      ws.on("close", (code, reason) => {
+        clearTimeout(timer);
+        this.opening = null;
+        this.ws = null;
+        const why =
+          code === 4001
+            ? "AIOS refused the device token. Make a new one in AIOS."
+            : "Lost the connection to AIOS" +
+              (reason?.length ? ": " + reason : ".");
+        if (!registered) reject(Error(why));
+        else if (this.turn) this.fail(why);
+      });
+      ws.on("error", () => {}); // close follows with the reason
+    });
+    return this.opening;
+  }
+  send(msg) {
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg));
+  }
+
+  async receive(msg) {
+    const { type, request_id: rid } = msg;
+    if (type === "ping") return this.send({ type: "pong" });
+    if (type === "desktop_frame_request") {
+      const frame = await this.frame().catch(() => "");
+      return this.send({ type: "desktop_frame", request_id: rid, frame });
+    }
+    if (type === "desktop_act") {
+      // The kernel has cleared this batch; this computer still checks every step
+      // and stops the moment you take over.
+      try {
+        const result = await this.act(validate(msg.steps));
+        this.send({
+          type: "desktop_act_result",
+          request_id: rid,
+          ok: true,
+          result: result || "Executed",
+        });
+      } catch (e) {
+        this.send({
+          type: "desktop_act_result",
+          request_id: rid,
+          ok: false,
+          error: e.message,
+        });
+      }
+      return;
+    }
+    if (!this.turn || rid !== this.turn) return;
+    if (type === "desktop_status") {
+      if (this.approval) return;
+      this.status(String(msg.text || "").slice(0, 200));
+      if (/^Thinking/.test(msg.text)) this.arm();
+      return;
+    }
+    if (type === "desktop_approval") {
+      this.approval = msg.approval_id;
+      this.disarm?.();
+      this.preview?.();
+      this.status(
+        "Approve? " +
+          String(msg.summary || msg.tool_name).slice(0, 160) +
+          " · say or type yes / no",
+      );
+      return;
+    }
+    if (type === "desktop_approval_closed") {
+      if (msg.approval_id === this.approval) this.approval = null;
+      return;
+    }
+    if (type === "desktop_turn_done") {
+      this.turn = null;
+      this.approval = null;
+      if (msg.cancelled) return;
+      const text = String(msg.text || (msg.ok ? "Done" : "Stopped"));
+      return this.done(text.slice(0, 2000));
+    }
+  }
+
+  // ── a request ───────────────────────────────────────────────────────────
+  respond(approved) {
+    const id = this.approval;
+    this.approval = null;
+    this.send({
+      type: "desktop_approval_response",
+      approval_id: id,
+      approved,
+    });
+    this.status(approved ? "Approved · working…" : "Denied");
+  }
+  async ask(text, audio) {
+    try {
+      await this.turnFor(text, audio);
+    } catch (e) {
+      this.fail(e.message);
+    }
+  }
+  async turnFor(text, audio) {
+    if (audio) {
+      this.status("Transcribing locally…");
+      text = await transcribe(audio, fetch, undefined, this.language).catch(
+        () => "",
+      );
+      if (!text) return this.approval ? null : this.done("Listening…");
+    }
+    if (this.approval) {
+      const answer = answerOf(text);
+      if (answer === null)
+        return this.status("Waiting for your yes or no · " + text);
+      return this.respond(answer);
+    }
+    if (audio) {
+      const step = this.shortcuts.match(text, this.language);
+      if (step) {
+        const result = await this.act(validate([step]), true);
+        this.shortcuts.completed(step);
+        return this.done(result || "Done · " + text);
+      }
+    }
+    if (this.turn) this.send({ type: "desktop_cancel", request_id: this.turn });
+    this.status("Connecting to AIOS…");
+    await this.connected();
+    const id = "t-" + crypto.randomBytes(6).toString("hex");
+    this.status("Looking…");
+    const frame = await this.frame();
+    if (!frame) return;
+    this.turn = id;
+    this.arm();
+    this.send({
+      type: "desktop_turn",
+      request_id: id,
+      text: [this.preferences, text].filter(Boolean).join("\n").slice(0, 4000),
+      frame,
+      platform: platformName[process.platform] || "computer",
+    });
+  }
+  interrupt() {
+    this.speech.reset();
+    // Answering an approval means reaching for the bar; that is not taking over.
+    if (this.approval) return;
+    if (this.turn) {
+      this.send({ type: "desktop_cancel", request_id: this.turn });
+      this.turn = null;
+    }
+    this.cancel();
+  }
+  close() {
+    if (this.turn) this.send({ type: "desktop_cancel", request_id: this.turn });
+    this.turn = null;
+    this.approval = null;
+    this.speech.reset();
+    this.ws?.close();
+  }
+  fail(message) {
+    this.close();
+    this.error(message);
+  }
+}
+module.exports = { Aios, answerOf, socketUrl };

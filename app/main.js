@@ -37,6 +37,7 @@ const { Vercel, gatewayModels } = require("./vercel");
 const { ready, discover } = require("./local-services");
 const { Subscription, Server } = require("./codex");
 const { OpenRouter, catalog } = require("./openrouter");
+const { Aios } = require("./aios");
 const {
   availableKey,
   modelSettings,
@@ -180,6 +181,13 @@ function settings() {
     permissions: permissionState(),
   };
 }
+ipcMain.handle("aiosStatus", async () => ({
+  server: process.env.AIOS_URL || "https://eudaimonia.win",
+  speech: await ready("whisper").then(
+    () => true,
+    () => false,
+  ),
+}));
 ipcMain.handle("gatewayModels", async () => {
   const [models, speech] = await Promise.all([
     gatewayModels().catch(() => []),
@@ -589,6 +597,8 @@ function connect() {
     throw Error(
       "Add an OpenAI API key in Settings for voice and screen requests.",
     );
+  if (mode === "aios" && !key)
+    throw Error("Add your AIOS device token in Settings.");
   const Client = {
     chatgpt: Subscription,
     api: Live,
@@ -599,6 +609,7 @@ function connect() {
     minicpm: MiniCPM,
     openrouter: OpenRouter,
     vercel: Vercel,
+    aios: Aios,
   }[mode];
   let settled;
   function prepare() {
@@ -648,6 +659,7 @@ function connect() {
       return media("frame");
     },
     arm,
+    disarm,
   }));
 }
 ipcMain.handle("settings", settings);
@@ -668,6 +680,10 @@ ipcMain.handle("getKey", (_, id) => {
     return shell.openExternal("https://openrouter.ai/settings/keys");
   if (id === "api")
     return shell.openExternal("https://platform.openai.com/api-keys");
+  if (id === "aios")
+    return shell.openExternal(
+      "https://github.com/maco144/opensky/blob/main/docs/aios.md",
+    );
 });
 ipcMain.handle("save", (_, prefs) => {
   const next = saveConfig(config, prefs, safeStorage);
@@ -701,7 +717,7 @@ ipcMain.on("audio", (_, bytes) => {
 ipcMain.handle("voice", async (_, automatic = false) => {
   const requested = epoch;
   if (
-    ["studio", "ollama", "vercel"].includes(provider()) &&
+    ["studio", "ollama", "vercel", "aios"].includes(provider()) &&
     !whisperLanguage(config.language)
   )
     throw Error(
