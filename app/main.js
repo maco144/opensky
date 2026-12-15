@@ -660,6 +660,13 @@ function connect() {
     },
     arm,
     disarm,
+    // After a typed yes: hand focus back and let the keys come up before acting.
+    settle: async () => {
+      await release();
+      const until = Date.now() + 1500;
+      while ((driver.typing() || bar.isFocused()) && Date.now() < until)
+        await delay(25);
+    },
   }));
 }
 ipcMain.handle("settings", settings);

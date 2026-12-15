@@ -146,7 +146,14 @@ class Aios {
       // The kernel has cleared this batch; this computer still checks every step
       // and stops the moment you take over.
       try {
-        const result = await this.act(validate(msg.steps));
+        const steps = validate(msg.steps);
+        // The batch can arrive 10 ms after a typed yes, with Enter still held and the
+        // bar still focused: the takeover check read that as you grabbing the keyboard.
+        if (this.settling) {
+          this.settling = false;
+          await this.settle?.();
+        }
+        const result = await this.act(steps);
         this.send({
           type: "desktop_act_result",
           request_id: rid,
@@ -198,6 +205,7 @@ class Aios {
   respond(approved) {
     const id = this.approval;
     this.approval = null;
+    this.settling = approved;
     this.send({
       type: "desktop_approval_response",
       approval_id: id,

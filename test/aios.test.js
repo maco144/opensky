@@ -176,6 +176,55 @@ test("an approval is answered yes or no, and reaching for the bar does not cance
   );
 });
 
+test("after a typed yes, the approved batch waits for the keys to come up", async () => {
+  // A real yes: the batch arrived 10 ms later with Enter still held, and the
+  // takeover check ended the turn as "Paused · You took control".
+  const order = [];
+  let release;
+  const { c } = client({
+    settle: () => {
+      order.push("settle");
+      return new Promise((r) => (release = r));
+    },
+    act: async () => {
+      order.push("act");
+      return "Done";
+    },
+  });
+  await c.ask("open notepad");
+  const k = Kernel.last;
+  const rid = k.of("desktop_turn")[0].request_id;
+  k.say({
+    type: "desktop_approval",
+    request_id: rid,
+    approval_id: "ap2",
+    summary: "open notepad",
+  });
+  await tick();
+  await c.ask("yes");
+  k.say({
+    type: "desktop_act",
+    request_id: "a9",
+    steps: [{ action: "open", text: "notepad" }],
+  });
+  await tick();
+  assert.deepEqual(order, ["settle"], "nothing runs while a key is still down");
+  release();
+  await tick();
+  assert.deepEqual(order, ["settle", "act"]);
+  k.say({
+    type: "desktop_act",
+    request_id: "a10",
+    steps: [{ action: "wait" }],
+  });
+  await tick();
+  assert.deepEqual(
+    order,
+    ["settle", "act", "act"],
+    "only the batch right after the yes waits",
+  );
+});
+
 test("stopping a turn tells the kernel", async () => {
   const { c, log } = client();
   await c.ask("open the calculator");
