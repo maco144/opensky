@@ -77,6 +77,7 @@ function reset() {
   stream?.getTracks().forEach((t) => t.stop());
   stream = null;
   voice = busy = false;
+  $("approve").hidden = $("paused").hidden = true;
   refresh();
 }
 async function startVoice(automatic) {
@@ -133,11 +134,12 @@ async function beginVoice(automatic = false) {
   }
 }
 $("stop").onclick = () => sky.send("stop");
-for (const b of $("approve").querySelectorAll("button"))
-  b.onclick = () => {
-    $("approve").hidden = true;
-    sky.send("command", b.dataset.answer);
-  };
+for (const id of ["approve", "paused"])
+  for (const b of $(id).querySelectorAll("button"))
+    b.onclick = () => {
+      $(id).hidden = true;
+      sky.send("command", b.dataset.answer);
+    };
 document.onkeydown = (e) => {
   if (e.isComposing) return;
   if (e.key === "Escape") {
@@ -229,6 +231,9 @@ sky.on("ui", async (name, data) => {
       break;
     case "approval":
       $("approve").hidden = !data;
+      break;
+    case "paused":
+      $("paused").hidden = !data;
       break;
     case "busy":
       busy = data;

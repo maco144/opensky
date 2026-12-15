@@ -16,6 +16,8 @@
 //   ← desktop_act {request_id, steps}                    → desktop_act_result {request_id, ok, result|error}
 //   ← desktop_approval {approval_id, summary}            → desktop_approval_response {approval_id, approved}
 //   → desktop_cancel {request_id}                        ← desktop_turn_done {request_id, ok, text}
+//   → desktop_pause {request_id, reason}                 ← desktop_paused {request_id, reason}
+//   → desktop_resume {request_id}                          (a paused turn waits for continue or stop)
 const os = require("node:os");
 const crypto = require("node:crypto");
 const WebSocket = require("ws");
@@ -199,10 +201,21 @@ class Aios {
       return;
     }
     if (!this.turn || rid !== this.turn) return;
+    if (type === "desktop_paused") {
+      // The turn is held, not ended: AIOS keeps what it has done and carries on at "continue".
+      this.paused = true;
+      this.disarm?.();
+      this.pausing?.(true);
+      return;
+    }
     if (type === "desktop_status") {
       if (this.approval) return;
+      if (this.paused && !/^Paused/.test(msg.text)) {
+        this.paused = false;
+        this.pausing?.(false);
+      }
       this.status(String(msg.text || "").slice(0, 200));
-      if (/^Thinking/.test(msg.text)) this.arm({ pointer: false });
+      if (/^Thinking/.test(msg.text)) this.arm({ pointer: false, bar: false });
       return;
     }
     if (type === "desktop_approval") {
@@ -228,6 +241,10 @@ class Aios {
       this.turn = null;
       this.approval = null;
       this.asking?.(false);
+      if (this.paused) {
+        this.paused = false;
+        this.pausing?.(false);
+      }
       if (msg.cancelled) return;
       const text = String(msg.text || (msg.ok ? "Done" : "Stopped"));
       return this.done(text.slice(0, 2000));
@@ -276,6 +293,21 @@ class Aios {
         return this.status("Waiting for yes, yes to all or no · " + text);
       return this.respond(answer);
     }
+    if (this.paused && this.turn) {
+      const word = pauseAnswerOf(text);
+      if (word === "continue") return this.resume();
+      if (word === "stop") {
+        this.send({ type: "desktop_cancel", request_id: this.turn });
+        this.turn = null;
+        this.paused = false;
+        this.pausing?.(false);
+        return this.done("Stopped. AIOS remembers how far it got.");
+      }
+      // Anything else is a new request: AIOS drops the paused one and remembers where it was.
+      this.paused = false;
+      this.pausing?.(false);
+      this.turn = null;
+    }
     if (audio) {
       const step = this.shortcuts.match(text, this.language);
       if (step) {
@@ -301,10 +333,26 @@ class Aios {
       platform: platformName[process.platform] || "computer",
     });
   }
+  // The person took over while AIOS was thinking: hold the turn rather than end it.
+  pause(why) {
+    if (!this.turn || this.paused || this.approval) return false;
+    this.paused = true;
+    this.send({ type: "desktop_pause", request_id: this.turn, reason: why });
+    return true;
+  }
+  resume() {
+    if (!this.turn || !this.paused) return;
+    this.paused = false;
+    this.pausing?.(false);
+    // Like a yes: the bar has focus and a key may still be down when the next look comes.
+    this.settling = true;
+    this.send({ type: "desktop_resume", request_id: this.turn });
+    this.status("Continuing…");
+  }
   interrupt() {
     this.speech.reset();
-    // Answering an approval means reaching for the bar; that is not taking over.
-    if (this.approval) return;
+    // Answering an approval, or a pause, means reaching for the bar; that is not taking over.
+    if (this.approval || this.paused) return;
     if (this.turn) {
       this.send({ type: "desktop_cancel", request_id: this.turn });
       this.turn = null;
@@ -315,6 +363,10 @@ class Aios {
     if (this.turn) this.send({ type: "desktop_cancel", request_id: this.turn });
     this.turn = null;
     this.approval = null;
+    if (this.paused) {
+      this.paused = false;
+      this.pausing?.(false);
+    }
     this.speech.reset();
     this.ws?.close();
   }
@@ -323,4 +375,19 @@ class Aios {
     this.error(message);
   }
 }
-module.exports = { Aios, answerOf, socketUrl };
+// "continue" / "go on" / "resume" carry on a paused turn; "stop" / "cancel" end it.
+function pauseAnswerOf(text) {
+  const t = String(text || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[.!]+$/, "");
+  if (
+    /^(continue|go on|go ahead|resume|keep going|carry on|ok continue|yes continue|yes)$/.test(
+      t,
+    )
+  )
+    return "continue";
+  if (/^(stop|cancel|no|never mind|nevermind|abort)$/.test(t)) return "stop";
+  return null;
+}
+module.exports = { Aios, answerOf, pauseAnswerOf, socketUrl };
