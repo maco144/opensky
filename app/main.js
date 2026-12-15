@@ -338,7 +338,10 @@ function disarm() {
   clearInterval(monitor);
   monitor = null;
 }
-function arm() {
+// pointer: false keeps typing and the bar as takeovers but not the pointer. AIOS
+// uses it while its model thinks: the kernel looks again before every batch and
+// act() checks the pointer per step, and the person had just clicked Yes in the bar.
+function arm(options = {}) {
   disarm();
   const moved = watchMovement(config.pointerMode);
   let reading = false;
@@ -357,9 +360,17 @@ function arm() {
       }
       if (id !== monitor) return;
       if (bar.isDestroyed()) return disarm();
-      if (moved(current) || driver.typing() || bar.isFocused()) {
+      const why =
+        options.pointer !== false && moved(current)
+          ? "you moved the pointer"
+          : driver.typing()
+            ? "a key is down"
+            : bar.isFocused()
+              ? "the bar has focus"
+              : "";
+      if (why) {
         live?.interrupt();
-        finish("Paused · You took control");
+        finish("Paused · You took control (" + why + ")");
       }
     },
     driver.hypr ? 140 : 45,
@@ -451,12 +462,14 @@ async function act(steps, localOnly = false) {
   const check = async () => {
     const current = await cursor();
     if (token !== epoch) throw Error("Cancelled");
-    if (
-      movedDuringAction(mode, last, current) ||
-      bar.isFocused() ||
-      driver.typing()
-    )
-      throw Error("Paused · You took control");
+    const why = movedDuringAction(mode, last, current)
+      ? "you moved the pointer"
+      : bar.isFocused()
+        ? "the bar has focus"
+        : driver.typing()
+          ? "a key is down"
+          : "";
+    if (why) throw Error("Paused · You took control (" + why + ")");
     return current;
   };
   for (const s of validate(steps)) {
