@@ -133,6 +133,11 @@ async function beginVoice(automatic = false) {
   }
 }
 $("stop").onclick = () => sky.send("stop");
+for (const b of $("approve").querySelectorAll("button"))
+  b.onclick = () => {
+    $("approve").hidden = true;
+    sky.send("command", b.dataset.answer);
+  };
 document.onkeydown = (e) => {
   if (e.isComposing) return;
   if (e.key === "Escape") {
@@ -221,6 +226,9 @@ sky.on("ui", async (name, data) => {
       break;
     case "status":
       status(data);
+      break;
+    case "approval":
+      $("approve").hidden = !data;
       break;
     case "busy":
       busy = data;
