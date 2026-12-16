@@ -490,3 +490,69 @@ test("the AIOS token saves to the key store, and the environment wins", () => {
     "from-env",
   );
 });
+
+test("file search and open: only during a turn, only what the search found", async () => {
+  const opened = [];
+  const files = {
+    search: async (q) => [
+      {
+        id: "a1",
+        name: "trip notes.txt",
+        folder: "~/Desktop",
+        modified: "",
+        exact: true,
+        q,
+      },
+    ],
+    resolve: (id) => {
+      if (id !== "a1")
+        throw Error("Opensky only opens a file its own last search found.");
+      return "/home/x/Desktop/trip notes.txt";
+    },
+  };
+  const { c } = client({ files, openPath: async (f) => (opened.push(f), "") });
+  await c.ask("find trip notes and open it");
+  const k = Kernel.last;
+  assert.equal(k.of("register")[0].capabilities.desktop_files, true);
+  await k.say({
+    type: "desktop_files_request",
+    request_id: "q1",
+    name: "trip notes",
+    folder: "",
+  });
+  await tick();
+  assert.deepEqual(
+    k
+      .of("desktop_files")
+      .at(-1)
+      .files.map((f) => f.name),
+    ["trip notes.txt"],
+  );
+  await k.say({ type: "desktop_open_file", request_id: "q2", id: "zz" });
+  await tick();
+  assert.deepEqual(k.of("desktop_open_result").at(-1), {
+    type: "desktop_open_result",
+    request_id: "q2",
+    ok: false,
+    error: "Opensky only opens a file its own last search found.",
+  });
+  await k.say({ type: "desktop_open_file", request_id: "q3", id: "a1" });
+  await tick();
+  assert.equal(k.of("desktop_open_result").at(-1).ok, true);
+  assert.deepEqual(opened, ["/home/x/Desktop/trip notes.txt"]);
+  const rid = k.of("desktop_turn")[0].request_id;
+  k.say({
+    type: "desktop_turn_done",
+    request_id: rid,
+    ok: true,
+    text: "Opened.",
+  });
+  await tick();
+  await k.say({ type: "desktop_open_file", request_id: "q4", id: "a1" });
+  await tick();
+  assert.equal(
+    k.of("desktop_open_result").at(-1).error,
+    "No request is running.",
+  );
+  assert.equal(opened.length, 1);
+});
