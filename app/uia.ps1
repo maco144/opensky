@@ -129,6 +129,39 @@ function Hit($el) {
   }
   $hit
 }
+# Set-of-Mark: the interactive controls visible in the window in front, for AIOS to number on
+# the screenshot so its model answers "click 7" instead of guessing pixels. One FindAll with
+# a cache request (a whole page in ~75 ms, measured 12-16 in Brave), never a password's value.
+$MarkTypes = @("Button", "MenuItem", "Hyperlink", "TabItem", "CheckBox", "RadioButton", "ListItem",
+               "SplitButton", "ComboBox", "TreeItem", "Edit", "DataItem")
+function Marks($max) {
+  $h = [OskyWin]::GetForegroundWindow()
+  if ($h -eq [IntPtr]::Zero) { return @{ marks = @() } }
+  $conds = foreach ($t in $MarkTypes) { New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::$t) }
+  $or = New-Object System.Windows.Automation.OrCondition(,[System.Windows.Automation.Condition[]]$conds)
+  $on = New-Object System.Windows.Automation.PropertyCondition($AE::IsOffscreenProperty, $false)
+  $cond = New-Object System.Windows.Automation.AndCondition($or, $on)
+  $cr = New-Object System.Windows.Automation.CacheRequest
+  foreach ($pp in @($AE::NameProperty, $AE::ControlTypeProperty, $AE::BoundingRectangleProperty, $AE::IsEnabledProperty, $AE::IsPasswordProperty)) { $cr.Add($pp) }
+  $cr.AutomationElementMode = [System.Windows.Automation.AutomationElementMode]::None
+  # The root first: taken under the cache request it would be cache-only and FindAll refuses it
+  # ("SafeHandle cannot be null", measured 12-16).
+  $root = $AE::FromHandle($h)
+  $cr.Push(); try { $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond) } finally { $cr.Pop() }
+  $out = New-Object System.Collections.ArrayList
+  foreach ($e in $all) {
+    $c = $e.Cached
+    if (-not $c.IsEnabled) { continue }
+    $r = Norm $c.BoundingRectangle
+    if (-not $r -or $r.w -lt 4 -or $r.h -lt 4) { continue }
+    $cx = $r.x + $r.w / 2; $cy = $r.y + $r.h / 2
+    if ($cx -lt 0 -or $cy -lt 0 -or $cx -gt 1000 -or $cy -gt 1000) { continue }   # not on this screen
+    $n = [string]$c.Name
+    [void]$out.Add(@{ type = (TypeName $c.ControlType); name = $n.Substring(0, [Math]::Min(60, $n.Length)); password = $c.IsPassword; x = $r.x; y = $r.y; w = $r.w; h = $r.h })
+    if ($out.Count -ge $max) { break }
+  }
+  @{ marks = $out.ToArray() }
+}
 # Controls named $text in the window in front: exact (any case) first; only if none, names
 # that contain it. Only the matches leave, never the rest of the window.
 function Find($h, $text) {
@@ -258,6 +291,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   try {
     $req = $line | ConvertFrom-Json; $sw0 = [Diagnostics.Stopwatch]::StartNew()
     if ($req.op -eq "page") { $ans = Page ([int]$req.max) }
+    elseif ($req.op -eq "marks") { $ans = Marks ([Math]::Max(1, [Math]::Min(120, [int]$req.max))) }
     elseif ($req.op -eq "folder") { $ans = KnownFolder ([string]$req.name) }
     elseif ($req.op -eq "windows") { $ans = WindowsMatching ([string]$req.name) }
     elseif ($req.op -eq "focus") { $ans = FocusWindow ([int64]$req.hwnd) } else { $ans = Snapshot ([int]$req.controls) ([string]$req.expect) ([string]$req.find) }

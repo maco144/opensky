@@ -131,6 +131,29 @@ class Uia {
         };
       });
   }
+  // Set-of-Mark: the interactive controls visible in the window in front, as boxes for AIOS to
+  // number on the screenshot. Names only (a password field says so, never its value).
+  async marks({ max = 80 } = {}) {
+    const answer = await this.ask({
+      op: "marks",
+      max: Math.max(1, Math.min(120, Number(max) || 80)),
+    });
+    if (answer.error) throw Error(String(answer.error).slice(0, 200));
+    return (Array.isArray(answer.marks) ? answer.marks : [])
+      .slice(0, 120)
+      .map((m) => ({
+        type: str(m.type, 40),
+        name: m.password === true ? "" : str(m.name, 60),
+        ...(m.password === true ? { password: true } : {}),
+        x: int(m.x),
+        y: int(m.y),
+        w: int(m.w),
+        h: int(m.h),
+      }))
+      .filter((m) =>
+        [m.x, m.y, m.w, m.h].every((v) => v !== null && v >= 0 && v <= 1000),
+      );
+  }
   // Where one of the person's six own folders is, for AIOS save_as: {path, shown: "~/Documents"}.
   async folder(name) {
     const want = typeof name === "string" ? name.trim().toLowerCase() : "";

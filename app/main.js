@@ -712,6 +712,7 @@ function connect() {
           state: (query) => uia.snapshot(query),
           page: (maxChars) => uia.page({ maxChars }),
           folder: (name) => uia.folder(name),
+          marks: (max) => uia.marks({ max }),
           windows: {
             search: (name) => uia.windows({ name }),
             focus: (id) => uia.focus(id),

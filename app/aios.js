@@ -17,6 +17,7 @@
 //   ← desktop_windows_request {name}                     → desktop_windows {windows: [{id, title, process, tab?, exact}]}
 //   ← desktop_focus_window {id}                          → desktop_open_result {ok, error?}
 //   ← desktop_folder_request {folder}                    → desktop_folder {path, shown} | {error} (six own folders)
+//   ← desktop_marks_request {max}                        → desktop_marks {marks: [{type, name, password?, x, y, w, h}]}
 //   ← desktop_open_url {url}                             → desktop_open_result {ok, error?} (http/https, new tab)
 //   → desktop_turn {request_id, text, preferences?, frame, platform}   ← desktop_status {text}
 //   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame}
@@ -126,6 +127,8 @@ class Aios {
             desktop_windows: typeof this.windows?.search === "function",
             // Where the person's own folders are, so save_as can type a real path.
             desktop_folders: typeof this.folder === "function",
+            // The visible interactive controls as boxes, numbered on the screenshot (Set-of-Mark).
+            desktop_marks: typeof this.marks === "function",
             runtime: "opensky",
             name: os.hostname().slice(0, 64),
           },
@@ -220,6 +223,16 @@ class Aios {
         ok,
         ...(ok ? {} : { error }),
       });
+    }
+    if (type === "desktop_marks_request") {
+      let reply;
+      try {
+        if (!this.turn) throw Error("No request is running.");
+        reply = { type: "desktop_marks", marks: await this.marks(msg.max) };
+      } catch (e) {
+        reply = { type: "desktop_marks", error: e.message };
+      }
+      return this.send({ ...reply, request_id: rid });
     }
     if (type === "desktop_folder_request") {
       let reply;
