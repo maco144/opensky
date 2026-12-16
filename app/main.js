@@ -697,7 +697,15 @@ function connect() {
     arm,
     disarm,
     asking: (on) => ui("approval", !!on),
-    pausing: (on) => ui("paused", !!on),
+    // A paused turn waits for the person: bring back a bar we hid for a click, or they
+    // never see Continue / Stop (12-15: "it seems to have disappeared").
+    pausing: (on) => {
+      if (on) {
+        visibility?.restore();
+        if (!bar.isDestroyed() && !bar.isVisible()) bar.showInactive();
+      }
+      ui("paused", !!on);
+    },
     ...(uia ? { state: (query) => uia.snapshot(query) } : {}),
     // After a typed yes: hand focus back and let the keys come up before acting.
     settle: async () => {
