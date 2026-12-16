@@ -701,3 +701,33 @@ test("window search and switching only while a request runs", async () => {
     ["focus", "w1"],
   ]);
 });
+
+test("folder lookup only while a request runs", async () => {
+  const { c } = client({
+    folder: async (f) => ({
+      path: "C:\\Users\\p\\Documents",
+      shown: "~/Documents",
+      f,
+    }),
+  });
+  await c.ask("save it as notes");
+  const k = Kernel.last;
+  assert.equal(k.of("register")[0].capabilities.desktop_folders, true);
+  await k.say({
+    type: "desktop_folder_request",
+    request_id: "f1",
+    folder: "documents",
+  });
+  await tick();
+  assert.equal(k.of("desktop_folder").at(-1).shown, "~/Documents");
+  const rid = k.of("desktop_turn")[0].request_id;
+  k.say({ type: "desktop_turn_done", request_id: rid, ok: true, text: "Done" });
+  await tick();
+  await k.say({
+    type: "desktop_folder_request",
+    request_id: "f2",
+    folder: "documents",
+  });
+  await tick();
+  assert.equal(k.of("desktop_folder").at(-1).error, "No request is running.");
+});

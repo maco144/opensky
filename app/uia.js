@@ -8,6 +8,15 @@ const path = require("node:path");
 const { spawn: spawnProcess } = require("node:child_process");
 
 const zlib = require("node:zlib");
+const os = require("node:os");
+const KNOWN_FOLDERS = [
+  "desktop",
+  "documents",
+  "downloads",
+  "pictures",
+  "music",
+  "videos",
+];
 const script = () => fs.readFileSync(path.join(__dirname, "uia.ps1"), "utf8");
 // An encoded command, not -File: inside a packaged app the script sits in app.asar. The
 // script is gzipped inside a small loader: encoded whole it passed Windows' 32,767-character
@@ -122,6 +131,23 @@ class Uia {
         };
       });
   }
+  // Where one of the person's six own folders is, for AIOS save_as: {path, shown: "~/Documents"}.
+  async folder(name) {
+    const want = typeof name === "string" ? name.trim().toLowerCase() : "";
+    if (!KNOWN_FOLDERS.includes(want))
+      throw Error(
+        "Opensky saves only into Desktop, Documents, Downloads, Pictures, Music or Videos.",
+      );
+    const answer = await this.ask({ op: "folder", name: want });
+    if (typeof answer.path !== "string")
+      throw Error(String(answer.error || "No such folder.").slice(0, 200));
+    const rel = path.relative(os.homedir(), answer.path);
+    const shown =
+      rel && !rel.startsWith("..")
+        ? "~/" + rel.split(path.sep).join("/")
+        : answer.path;
+    return { path: answer.path, shown };
+  }
   async focus(id) {
     const hit = typeof id === "string" ? this.found?.get(id) : undefined;
     if (!hit || Date.now() - hit.at > 300000)
@@ -196,6 +222,7 @@ function clean(a) {
             type: str(f.type, 40),
             name: f.password ? "" : str(f.name, 120),
             password: f.password === true,
+            ...(typeof f.id === "string" && f.id ? { id: str(f.id, 64) } : {}),
             ...(Number.isInteger(f.length) ? { length: f.length } : {}),
             ...(typeof f.contains === "boolean"
               ? { contains: f.contains }

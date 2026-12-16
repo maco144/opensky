@@ -34,6 +34,10 @@ const keys = {
   0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32,
   9, 13, 7, 16, 6,
 ].forEach((code, i) => (keys[String.fromCharCode(97 + i)] = [code, 65 + i]));
+// F1-F12 (macOS key codes; Windows VK_F1 = 112). F12 is Save As in Office.
+[122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111].forEach(
+  (code, i) => (keys["f" + (i + 1)] = [code, 112 + i]),
+);
 [29, 18, 19, 20, 21, 23, 22, 26, 28, 25].forEach(
   (code, i) => (keys[i] = [code, 48 + i]),
 );
