@@ -556,3 +556,17 @@ test("file search and open: only during a turn, only what the search found", asy
   );
   assert.equal(opened.length, 1);
 });
+
+test("the request's words travel alone; settings go apart", async () => {
+  // 12-15: the language line went in front of every request and no AIOS recipe ever matched.
+  const { c } = client({
+    preferences: "Reply in the language of the latest request.",
+  });
+  await c.ask("find payroll.png in documents and open it");
+  const turn = Kernel.last.of("desktop_turn")[0];
+  assert.equal(turn.text, "find payroll.png in documents and open it");
+  assert.equal(
+    turn.preferences,
+    "Reply in the language of the latest request.",
+  );
+});
