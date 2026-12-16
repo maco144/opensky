@@ -11,6 +11,8 @@
 // Wire (JSON over the socket):
 //   → auth {token}, register {node_id, capabilities: {desktop: true, desktop_state, runtime: "opensky"}}
 //   ← desktop_state_request {controls?, expect?, find?}               → desktop_state {state} (Windows UI Automation)
+//   ← desktop_files_request {name, folder?}              → desktop_files {files: [{id, name, folder, modified, exact}]}
+//   ← desktop_open_file {id}                             → desktop_open_result {ok, error?}
 //   → desktop_turn {request_id, text, frame, platform}   ← desktop_status {text}
 //   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame}
 //   ← desktop_act {request_id, steps}                    → desktop_act_result {request_id, ok, result|error}
@@ -109,6 +111,8 @@ class Aios {
             desktop: true,
             // Windows UI Automation: what is in front and focused, read as data.
             desktop_state: typeof this.state === "function",
+            // Find a file by name in your folders and open one it found (open_file recipe).
+            desktop_files: typeof this.files?.search === "function",
             runtime: "opensky",
             name: os.hostname().slice(0, 64),
           },
@@ -167,6 +171,42 @@ class Aios {
         });
       } catch {}
       return this.send({ type: "desktop_state", request_id: rid, state });
+    }
+    if (type === "desktop_files_request") {
+      let files = null,
+        error;
+      try {
+        files = this.files
+          ? await this.files.search({ name: msg.name, folder: msg.folder })
+          : null;
+      } catch (e) {
+        error = e.message;
+      }
+      return this.send({
+        type: "desktop_files",
+        request_id: rid,
+        ...(files ? { files } : { error: error || "No file search here." }),
+      });
+    }
+    if (type === "desktop_open_file") {
+      // Only a turn in progress may open anything, and only what this computer just found.
+      let ok = false,
+        error;
+      try {
+        if (!this.turn) throw Error("No request is running.");
+        const file = this.files.resolve(msg.id);
+        const failed = await this.openPath(file);
+        if (failed) throw Error(String(failed).slice(0, 200));
+        ok = true;
+      } catch (e) {
+        error = e.message;
+      }
+      return this.send({
+        type: "desktop_open_result",
+        request_id: rid,
+        ok,
+        ...(ok ? {} : { error }),
+      });
     }
     if (type === "desktop_frame_request") {
       const frame = await this.frame().catch(() => "");

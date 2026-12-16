@@ -104,6 +104,7 @@ async function account(login) {
 ipcMain.handle("account", (_, login) => account(login));
 const shortcuts = new LocalCommands();
 const uia = process.platform === "win32" ? new (require("./uia").Uia)() : null;
+const files = new (require("./files").Files)();
 const linux = process.platform === "linux";
 const driver = linux ? require("./linux").linux() : require("./native");
 // Keep overlay bounds and input transparency under XWayland. Hyprland handles
@@ -707,6 +708,9 @@ function connect() {
       ui("paused", !!on);
     },
     ...(uia ? { state: (query) => uia.snapshot(query) } : {}),
+    files,
+    // Opens it in its usual app; "" on success, else why not.
+    openPath: (file) => shell.openPath(file),
     // After a typed yes: hand focus back and let the keys come up before acting.
     settle: async () => {
       await release();
