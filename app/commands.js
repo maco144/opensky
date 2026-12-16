@@ -51,7 +51,7 @@ function local(input, language, platform = process.platform) {
   if (step) return step;
   // Keep punctuation keys (press primary+.) intact.
   const key =
-    /^press ((?:(?:primary|ctrl|alt|shift|meta)\s*\+\s*){0,4}(?:[a-z0-9,./=-]|space|enter|tab|escape|backspace|delete|home|end|left|right|up|down|pageup|pagedown))$/i;
+    /^press ((?:(?:primary|ctrl|alt|shift|meta)\s*\+\s*){0,4}(?:[a-z0-9,./=-]|space|enter|tab|escape|backspace|delete|home|end|left|right|up|down|pageup|pagedown|f[1-9]|f1[0-2]))$/i;
   const chord = key.exec(input.trim()) || key.exec(text);
   if (chord) return { action: "press", text: chord[1] };
   if (text === "click") return { action: "click" };

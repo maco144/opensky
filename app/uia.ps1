@@ -72,7 +72,10 @@ function Snapshot($maxControls, $expect, $find) {
   $out = @{ foreground = @{ title = $sb.ToString(); process = $proc; pid = $pid0 } }
   try {
     $f = $AE::FocusedElement; $c = $f.Current
-    $foc = @{ type = (TypeName $c.ControlType); name = $c.Name; password = $c.IsPassword }
+    # id: the control's automation id. A Windows file dialog's file name box is 1001, and on
+    # Windows 11 it reads as a Pane whose name is what it holds (measured 12-16).
+    $aid = [string]$c.AutomationId
+    $foc = @{ type = (TypeName $c.ControlType); name = $c.Name; password = $c.IsPassword; id = $aid.Substring(0, [Math]::Min(64, $aid.Length)) }
     if (-not $c.IsPassword) {
       $t = TextOf $f
       if ($t -ne $null) {
@@ -224,11 +227,28 @@ function FocusWindow($hwnd) {
   $ok = [OskyWin]::Focus($h)
   @{ ok = $ok; error = $(if ($ok) { $null } else { "Windows did not bring the window to the front." }) }
 }
+# Where one of the person's own folders really is (OneDrive may have moved Documents).
+function KnownFolder($name) {
+  $p = switch ($name) {
+    "desktop" { [Environment]::GetFolderPath("DesktopDirectory") }
+    "documents" { [Environment]::GetFolderPath("MyDocuments") }
+    "pictures" { [Environment]::GetFolderPath("MyPictures") }
+    "music" { [Environment]::GetFolderPath("MyMusic") }
+    "videos" { [Environment]::GetFolderPath("MyVideos") }
+    "downloads" {
+      $v = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -ErrorAction SilentlyContinue).'{374DE290-123F-4565-9164-39C4925E467B}'
+      if ($v) { [Environment]::ExpandEnvironmentVariables($v) } else { Join-Path $env:USERPROFILE "Downloads" }
+    }
+    default { $null }
+  }
+  if ($p -and (Test-Path -LiteralPath $p -PathType Container)) { @{ path = $p } } else { @{ error = "No such folder." } }
+}
 [Console]::Out.WriteLine('{"ready":true}'); [Console]::Out.Flush()
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   try {
     $req = $line | ConvertFrom-Json; $sw0 = [Diagnostics.Stopwatch]::StartNew()
     if ($req.op -eq "page") { $ans = Page ([int]$req.max) }
+    elseif ($req.op -eq "folder") { $ans = KnownFolder ([string]$req.name) }
     elseif ($req.op -eq "windows") { $ans = WindowsMatching ([string]$req.name) }
     elseif ($req.op -eq "focus") { $ans = FocusWindow ([int64]$req.hwnd) } else { $ans = Snapshot ([int]$req.controls) ([string]$req.expect) ([string]$req.find) }
     $ans.ms = $sw0.ElapsedMilliseconds; $ans.id = $req.id

@@ -16,6 +16,7 @@
 //   ← desktop_page_request {max_chars}                   → desktop_page {page: {title, url, process, text, truncated}} | {error}
 //   ← desktop_windows_request {name}                     → desktop_windows {windows: [{id, title, process, tab?, exact}]}
 //   ← desktop_focus_window {id}                          → desktop_open_result {ok, error?}
+//   ← desktop_folder_request {folder}                    → desktop_folder {path, shown} | {error} (six own folders)
 //   ← desktop_open_url {url}                             → desktop_open_result {ok, error?} (http/https, new tab)
 //   → desktop_turn {request_id, text, preferences?, frame, platform}   ← desktop_status {text}
 //   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame}
@@ -123,6 +124,8 @@ class Aios {
             desktop_page: typeof this.page === "function",
             // Find an open window or browser tab by name and bring it to the front (switch_to).
             desktop_windows: typeof this.windows?.search === "function",
+            // Where the person's own folders are, so save_as can type a real path.
+            desktop_folders: typeof this.folder === "function",
             runtime: "opensky",
             name: os.hostname().slice(0, 64),
           },
@@ -217,6 +220,16 @@ class Aios {
         ok,
         ...(ok ? {} : { error }),
       });
+    }
+    if (type === "desktop_folder_request") {
+      let reply;
+      try {
+        if (!this.turn) throw Error("No request is running.");
+        reply = { type: "desktop_folder", ...(await this.folder(msg.folder)) };
+      } catch (e) {
+        reply = { type: "desktop_folder", error: e.message };
+      }
+      return this.send({ ...reply, request_id: rid });
     }
     if (type === "desktop_windows_request" || type === "desktop_focus_window") {
       let reply;

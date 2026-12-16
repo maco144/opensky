@@ -266,3 +266,46 @@ test("the helper's command line stays well inside Windows' limit and carries the
     ),
   );
 });
+
+test("folder answers only for the six own folders, with where it is shown", async () => {
+  const os = require("node:os");
+  const path = require("node:path");
+  const asked = [];
+  const docs = path.join(os.homedir(), "OneDrive", "Documents");
+  const uia = new Uia(
+    fakeSpawn((req) => {
+      asked.push(req);
+      return req.op === "folder" ? { id: req.id, path: docs } : { id: req.id };
+    }),
+  );
+  assert.deepStrictEqual(await uia.folder("Documents"), {
+    path: docs,
+    shown: "~/OneDrive/Documents",
+  });
+  await assert.rejects(uia.folder("AppData"), /only into Desktop, Documents/);
+  await assert.rejects(uia.folder("../Startup"), /only into/);
+  assert.equal(
+    asked.filter((r) => r.op === "folder").length,
+    1,
+    "nothing else reaches the helper",
+  );
+  uia.close();
+});
+
+test("the focused control's automation id passes through, capped", () => {
+  const out = clean({
+    foreground: { title: "Save as", process: "Notepad" },
+    focused: { type: "Pane", name: "notes", password: false, id: "1001" },
+  });
+  assert.deepStrictEqual(out.focused, {
+    type: "Pane",
+    name: "notes",
+    password: false,
+    id: "1001",
+  });
+  const none = clean({
+    foreground: {},
+    focused: { type: "Edit", name: "", password: false, id: "" },
+  });
+  assert.ok(!("id" in none.focused));
+});
