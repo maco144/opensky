@@ -117,7 +117,17 @@ function Hit($el) {
   if (-not $r -or $r.w -le 0 -or $r.h -le 0) { return $null }
   $type = TypeName $cc.ControlType
   if ($Clickable -notcontains $type) { return $null }
-  @{ type = $type; name = $cc.Name.Substring(0, [Math]::Min(80, $cc.Name.Length)); enabled = $cc.IsEnabled; x = $r.x; y = $r.y; w = $r.w; h = $r.h }
+  $hit = @{ type = $type; name = $cc.Name.Substring(0, [Math]::Min(80, $cc.Name.Length)); enabled = $cc.IsEnabled; x = $r.x; y = $r.y; w = $r.w; h = $r.h }
+  # Whether a check box is ticked or a radio button chosen, so AIOS clicks only to change it.
+  # A half-ticked (indeterminate) box reports nothing.
+  # A Windows 11 Settings switch (Bluetooth, Wi-Fi) is a Button that toggles.
+  if ($type -eq "CheckBox" -or $type -eq "Button") {
+    try { $ts = $el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+          if ($ts -eq [System.Windows.Automation.ToggleState]::On) { $hit.checked = $true } elseif ($ts -eq [System.Windows.Automation.ToggleState]::Off) { $hit.checked = $false } } catch {}
+  } elseif ($type -eq "RadioButton") {
+    try { $hit.checked = [bool]$el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } catch {}
+  }
+  $hit
 }
 # Controls named $text in the window in front: exact (any case) first; only if none, names
 # that contain it. Only the matches leave, never the rest of the window.
