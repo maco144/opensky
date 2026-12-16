@@ -114,6 +114,7 @@ function windows() {
   const send = lib.func("uint32_t SendInput(uint32_t, const void *, int)");
   const active = lib.func("void *GetForegroundWindow()");
   const focus = lib.func("int SetForegroundWindow(void *)");
+  const windowRect = lib.func("int GetWindowRect(void *, void *)");
   const held = lib.func("int16_t GetAsyncKeyState(int)");
   const typingPace = 10;
   function key(code, down, unicode = false) {
@@ -126,6 +127,16 @@ function windows() {
   return {
     active,
     focus,
+    // A window's rectangle in physical pixels, or null: which display it is on.
+    rect(win) {
+      if (!win) return null;
+      const b = Buffer.alloc(16);
+      if (!windowRect(win, b)) return null;
+      const [l, t, r, btm] = [0, 4, 8, 12].map((o) => b.readInt32LE(o));
+      return r > l && btm > t
+        ? { x: l, y: t, width: r - l, height: btm - t }
+        : null;
+    },
     typing: () => windowsTyping(held),
     move: (p) => {
       if (!move(p.x, p.y)) throw Error("Windows could not move the pointer.");

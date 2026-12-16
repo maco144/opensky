@@ -14,6 +14,7 @@ public static class OskyWin {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
   // Open windows, for AIOS switch_to: visible, titled, top-level, not tool windows.
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
@@ -51,9 +52,14 @@ public static class OskyWin {
 }
 "@
 # Physical pixels for both the screen and every control, so 0-1000 means the same at 125% or 150%.
-[void][OskyWin]::SetProcessDPIAware()
+# Per-monitor (v2), as Electron is: "system aware" scales a second monitor at another scale by
+# the primary's factor (12-16: a 125% monitor beside a 150% one read 2592 wide, not 2160), so
+# its boxes would miss what Opensky captures and clicks there. Older Windows: system aware.
+try { $pm = [OskyWin]::SetProcessDpiAwarenessContext([IntPtr]::new(-4)) } catch { $pm = $false }
+if (-not $pm) { [void][OskyWin]::SetProcessDPIAware() }
 $AE = [System.Windows.Automation.AutomationElement]
-$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$Primary = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$screen = $Primary
 function Norm($r) {
   if ($r.IsEmpty -or [double]::IsInfinity($r.Width)) { return $null }
   @{ x = [int](($r.X - $screen.X) * 1000 / $screen.Width); y = [int](($r.Y - $screen.Y) * 1000 / $screen.Height);
@@ -290,6 +296,10 @@ function KnownFolder($name) {
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   try {
     $req = $line | ConvertFrom-Json; $sw0 = [Diagnostics.Stopwatch]::StartNew()
+    # 0-1000 is relative to the display AIOS is working on (the one the window in front is on),
+    # not always the primary: Opensky sends its bounds in physical pixels. Else the primary.
+    $s = $req.screen
+    $screen = if ($s -and [int]$s.width -gt 0 -and [int]$s.height -gt 0) { New-Object System.Drawing.Rectangle([int]$s.x, [int]$s.y, [int]$s.width, [int]$s.height) } else { $Primary }
     if ($req.op -eq "page") { $ans = Page ([int]$req.max) }
     elseif ($req.op -eq "marks") { $ans = Marks ([Math]::Max(1, [Math]::Min(120, [int]$req.max))) }
     elseif ($req.op -eq "folder") { $ans = KnownFolder ([string]$req.name) }

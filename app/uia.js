@@ -92,8 +92,9 @@ class Uia {
       if (w) w.resolve(msg);
     }
   }
-  async snapshot({ controls = 0, expect = "", find = "" } = {}) {
+  async snapshot({ controls = 0, expect = "", find = "", screen } = {}) {
     const answer = await this.ask({
+      ...area(screen),
       controls: Math.max(0, Math.min(60, controls | 0)),
       expect: typeof expect === "string" ? expect.slice(0, 5000) : "",
       find: typeof find === "string" ? find.slice(0, 120) : "",
@@ -133,8 +134,9 @@ class Uia {
   }
   // Set-of-Mark: the interactive controls visible in the window in front, as boxes for AIOS to
   // number on the screenshot. Names only (a password field says so, never its value).
-  async marks({ max = 80 } = {}) {
+  async marks({ max = 80, screen } = {}) {
     const answer = await this.ask({
+      ...area(screen),
       op: "marks",
       max: Math.max(1, Math.min(120, Number(max) || 80)),
     });
@@ -232,6 +234,17 @@ function cleanPage(p, max) {
   };
 }
 // Only the fields the kernel uses, typed and capped.
+// The display the boxes are measured against, in physical pixels; absent means the primary.
+function area(s) {
+  const ok =
+    s &&
+    [s.x, s.y, s.width, s.height].every(Number.isInteger) &&
+    s.width > 0 &&
+    s.height > 0;
+  return ok
+    ? { screen: { x: s.x, y: s.y, width: s.width, height: s.height } }
+    : {};
+}
 function clean(a) {
   const f = a.focused;
   return {

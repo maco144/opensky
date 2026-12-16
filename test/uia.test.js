@@ -365,3 +365,25 @@ test("marks: boxes of the visible controls; a password field gives no name, off-
   ]);
   uia.close();
 });
+
+test("boxes are measured on the display AIOS works on; bad bounds fall back to the primary", async () => {
+  const asked = [];
+  const uia = new Uia(
+    fakeSpawn((req) => {
+      asked.push(req);
+      return req.op === "marks"
+        ? { id: req.id, marks: [] }
+        : { id: req.id, foreground: { title: "x", process: "y" } };
+    }),
+  );
+  const second = { x: -2560, y: -800, width: 2560, height: 2880 };
+  await uia.snapshot({ find: "Save", screen: second });
+  await uia.marks({ screen: second });
+  await uia.snapshot({ screen: { x: 0, y: 0, width: 0, height: 10 } });
+  await uia.snapshot({ screen: { x: "0", y: 0, width: 10, height: 10 } });
+  assert.deepEqual(asked[0].screen, second);
+  assert.deepEqual(asked[1].screen, second);
+  assert.equal("screen" in asked[2], false);
+  assert.equal("screen" in asked[3], false);
+  uia.close();
+});
