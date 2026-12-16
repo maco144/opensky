@@ -201,3 +201,68 @@ test("a page that cannot be read says why", async () => {
   await assert.rejects(uia.page(), /not a browser/);
   uia.close();
 });
+
+test("windows come back with ids, never handles, and only the last search's ids focus", async () => {
+  const asked = [];
+  const uia = new Uia(
+    fakeSpawn((req) => {
+      asked.push(req);
+      if (req.op === "windows")
+        return {
+          id: req.id,
+          windows: [
+            {
+              hwnd: 4242,
+              title: "Inbox - Gmail - Brave",
+              process: "brave",
+              tab: "Inbox - Gmail",
+              exact: false,
+            },
+            { hwnd: 77, title: "Outlook", process: "OUTLOOK", exact: true },
+          ],
+        };
+      if (req.op === "focus") return { id: req.id, ok: req.hwnd === 4242 };
+      return { id: req.id };
+    }),
+  );
+  const found = await uia.windows({ name: "gmail" });
+  assert.strictEqual(found.length, 2);
+  assert.ok(!JSON.stringify(found).includes("4242"), "no window handle leaves");
+  assert.strictEqual(found[0].tab, "Inbox - Gmail");
+  await uia.focus(found[0].id);
+  assert.deepStrictEqual(asked.at(-1), {
+    id: asked.at(-1).id,
+    op: "focus",
+    hwnd: 4242,
+  });
+  await assert.rejects(uia.focus("nope"), /own last search/);
+  await assert.rejects(uia.focus(found[1].id), /did not come to the front/);
+  const again = await uia.windows({ name: "outlook" });
+  await assert.rejects(
+    uia.focus(found[0].id),
+    /own last search/,
+    "a new search forgets old ids",
+  );
+  assert.ok(again.length);
+  uia.close();
+});
+
+test("the helper's command line stays well inside Windows' limit and carries the whole script", () => {
+  const zlib = require("node:zlib");
+  const { loader } = require("../app/uia");
+  const encoded = Buffer.from(loader(), "utf16le").toString("base64");
+  assert.ok(
+    encoded.length < 24000,
+    `command line is ${encoded.length} characters`,
+  );
+  const gz = loader().match(/FromBase64String\('([^']+)'\)/)[1];
+  const back = zlib.gunzipSync(Buffer.from(gz, "base64")).toString("utf8");
+  const fs = require("node:fs");
+  assert.strictEqual(
+    back,
+    fs.readFileSync(
+      require("node:path").join(__dirname, "..", "app", "uia.ps1"),
+      "utf8",
+    ),
+  );
+});

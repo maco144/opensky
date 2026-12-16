@@ -14,6 +14,40 @@ public static class OskyWin {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  // Open windows, for AIOS switch_to: visible, titled, top-level, not tool windows.
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
+  public static System.Collections.Generic.List<IntPtr> Windows() {
+    var all = new System.Collections.Generic.List<IntPtr>();
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero) return true;      // owned: dialogs, popups
+      if ((GetWindowLong(h, -20) & 0x80) != 0) return true;                          // WS_EX_TOOLWINDOW
+      int cloaked; if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+      var sb = new StringBuilder(4); if (GetWindowText(h, sb, 4) == 0) return true;
+      all.Add(h); return true; }, IntPtr.Zero);
+    return all;
+  }
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  // Bring a window to the front. Windows lets only the foreground thread hand the foreground
+  // on, so join its input queue for the moment of the switch.
+  public static bool Focus(IntPtr h) {
+    if (IsIconic(h)) ShowWindow(h, 9);   // SW_RESTORE
+    IntPtr fg = GetForegroundWindow(); uint p;
+    uint fgThread = GetWindowThreadProcessId(fg, out p), me = GetCurrentThreadId();
+    bool joined = fgThread != me && AttachThreadInput(me, fgThread, true);
+    try { BringWindowToTop(h); SetForegroundWindow(h); }
+    finally { if (joined) AttachThreadInput(me, fgThread, false); }
+    return GetForegroundWindow() == h;
+  }
 }
 "@
 # Physical pixels for both the screen and every control, so 0-1000 means the same at 125% or 150%.
@@ -153,11 +187,50 @@ function Page($max) {
   $cut = $text.Length -gt $max
   @{ page = @{ title = $sb.ToString(); url = $url; process = $proc; text = $(if ($cut) { $text.Substring(0, $max) } else { $text }); truncated = $cut } }
 }
+# Open windows and browser tabs whose title (or app) holds $name: only the matches, with the
+# window handle; the caller turns handles into ids and keeps them on this computer.
+function WindowsMatching($name) {
+  $want = $name.ToLower(); $hits = New-Object System.Collections.Generic.List[object]
+  $tabCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  foreach ($h in [OskyWin]::Windows()) {
+    $sb = New-Object System.Text.StringBuilder 512; [void][OskyWin]::GetWindowText($h, $sb, 512); $title = $sb.ToString()
+    $pid0 = 0; [void][OskyWin]::GetWindowThreadProcessId($h, [ref]$pid0)
+    $proc = ""; try { $proc = (Get-Process -Id $pid0).ProcessName } catch {}
+    if ($proc -eq "electron" -and $title -like "Opensky*") { continue }   # the bar itself
+    $t = $title.ToLower(); $p = $proc.ToLower()
+    if ($t.Contains($want) -or $p -eq $want -or $p.Contains($want)) {
+      $hits.Add(@{ hwnd = [int64]$h; title = $title; process = $proc; exact = ($t -eq $want -or $p -eq $want) })
+    }
+    # A browser's other tabs: their names are the pages' titles.
+    if ($Browsers -contains $p -and $sw.ElapsedMilliseconds -lt 2500) {
+      try {
+        foreach ($tab in $AE::FromHandle($h).FindAll([System.Windows.Automation.TreeScope]::Descendants, $tabCond)) {
+          # Chromium adds the hover card's states to a tab's name: "Inbox - Memory usage - 79.6 MB".
+          $n = $tab.Current.Name -replace '(\s+-\s+(Memory usage - [\d.,]+\s*[KMGT]?B|Audio playing|Muted|Pinned|Network error|Crashed|Paused|Picture-in-picture|Sharing [^-]+|Recording [^-]+|Using [^-]+|Bluetooth [^-]+|USB [^-]+))+$', ''
+          if ($n -and $n.ToLower().Contains($want)) {
+            $hits.Add(@{ hwnd = [int64]$h; title = $title; process = $proc; tab = $n.Substring(0, [Math]::Min(200, $n.Length)); exact = ($n.ToLower() -eq $want) })
+          }
+        }
+      } catch {}
+    }
+    if ($hits.Count -ge 20) { break }
+  }
+  @{ windows = $hits.ToArray() }
+}
+function FocusWindow($hwnd) {
+  $h = [IntPtr][int64]$hwnd
+  if (-not ([OskyWin]::Windows() -contains $h)) { return @{ ok = $false; error = "That window is gone." } }
+  $ok = [OskyWin]::Focus($h)
+  @{ ok = $ok; error = $(if ($ok) { $null } else { "Windows did not bring the window to the front." }) }
+}
 [Console]::Out.WriteLine('{"ready":true}'); [Console]::Out.Flush()
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   try {
     $req = $line | ConvertFrom-Json; $sw0 = [Diagnostics.Stopwatch]::StartNew()
-    if ($req.op -eq "page") { $ans = Page ([int]$req.max) } else { $ans = Snapshot ([int]$req.controls) ([string]$req.expect) ([string]$req.find) }
+    if ($req.op -eq "page") { $ans = Page ([int]$req.max) }
+    elseif ($req.op -eq "windows") { $ans = WindowsMatching ([string]$req.name) }
+    elseif ($req.op -eq "focus") { $ans = FocusWindow ([int64]$req.hwnd) } else { $ans = Snapshot ([int]$req.controls) ([string]$req.expect) ([string]$req.find) }
     $ans.ms = $sw0.ElapsedMilliseconds; $ans.id = $req.id
   }
   catch { $ans = @{ id = $null; error = $_.Exception.Message } }
