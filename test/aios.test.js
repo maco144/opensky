@@ -702,6 +702,27 @@ test("window search and switching only while a request runs", async () => {
   ]);
 });
 
+test("marks only while a request runs", async () => {
+  const { c } = client({
+    marks: async (max) => [
+      { type: "Button", name: "Save", x: 1, y: 2, w: 30, h: 20, max },
+    ],
+  });
+  await c.ask("click save");
+  const k = Kernel.last;
+  assert.equal(k.of("register")[0].capabilities.desktop_marks, true);
+  await k.say({ type: "desktop_marks_request", request_id: "m1", max: 80 });
+  await tick();
+  assert.equal(k.of("desktop_marks").at(-1).marks[0].max, 80);
+  assert.equal(k.of("desktop_marks").at(-1).request_id, "m1");
+  const rid = k.of("desktop_turn")[0].request_id;
+  k.say({ type: "desktop_turn_done", request_id: rid, ok: true, text: "Done" });
+  await tick();
+  await k.say({ type: "desktop_marks_request", request_id: "m2", max: 80 });
+  await tick();
+  assert.equal(k.of("desktop_marks").at(-1).error, "No request is running.");
+});
+
 test("folder lookup only while a request runs", async () => {
   const { c } = client({
     folder: async (f) => ({

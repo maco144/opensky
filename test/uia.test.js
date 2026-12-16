@@ -332,3 +332,36 @@ test("the focused control's automation id passes through, capped", () => {
   });
   assert.ok(!("id" in none.focused));
 });
+
+test("marks: boxes of the visible controls; a password field gives no name, off-screen boxes drop", async () => {
+  const asked = [];
+  const uia = new Uia(
+    fakeSpawn((req) => {
+      asked.push(req);
+      return {
+        id: req.id,
+        marks: [
+          { type: "Button", name: "Save", x: 100, y: 200, w: 40, h: 20 },
+          {
+            type: "Edit",
+            name: "Password",
+            password: true,
+            x: 100,
+            y: 250,
+            w: 200,
+            h: 20,
+          },
+          { type: "Button", name: "Gone", x: -40, y: 10, w: 20, h: 20 },
+        ],
+      };
+    }),
+  );
+  const marks = await uia.marks({ max: 500 });
+  assert.equal(asked[0].op, "marks");
+  assert.equal(asked[0].max, 120, "at most 120 asked for");
+  assert.deepEqual(marks, [
+    { type: "Button", name: "Save", x: 100, y: 200, w: 40, h: 20 },
+    { type: "Edit", name: "", password: true, x: 100, y: 250, w: 200, h: 20 },
+  ]);
+  uia.close();
+});
