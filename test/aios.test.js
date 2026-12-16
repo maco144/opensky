@@ -663,3 +663,41 @@ test("the page is read only while a request runs", async () => {
   assert.equal(k.of("desktop_page").at(-1).error, "No request is running.");
   assert.equal(reads.length, 1);
 });
+
+test("window search and switching only while a request runs", async () => {
+  const calls = [];
+  const windows = {
+    search: async (n) => (
+      calls.push(["search", n]),
+      [{ id: "w1", title: "Outlook", process: "OUTLOOK", exact: true }]
+    ),
+    focus: async (id) => calls.push(["focus", id]),
+  };
+  const { c } = client({ windows });
+  await c.ask("switch to outlook");
+  const k = Kernel.last;
+  assert.equal(k.of("register")[0].capabilities.desktop_windows, true);
+  await k.say({
+    type: "desktop_windows_request",
+    request_id: "s1",
+    name: "outlook",
+  });
+  await tick();
+  assert.equal(k.of("desktop_windows").at(-1).windows[0].title, "Outlook");
+  await k.say({ type: "desktop_focus_window", request_id: "s2", id: "w1" });
+  await tick();
+  assert.equal(k.of("desktop_open_result").at(-1).ok, true);
+  const rid = k.of("desktop_turn")[0].request_id;
+  k.say({ type: "desktop_turn_done", request_id: rid, ok: true, text: "Done" });
+  await tick();
+  await k.say({ type: "desktop_focus_window", request_id: "s3", id: "w1" });
+  await tick();
+  assert.equal(
+    k.of("desktop_open_result").at(-1).error,
+    "No request is running.",
+  );
+  assert.deepEqual(calls, [
+    ["search", "outlook"],
+    ["focus", "w1"],
+  ]);
+});

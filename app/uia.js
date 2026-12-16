@@ -7,7 +7,21 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn: spawnProcess } = require("node:child_process");
 
+const zlib = require("node:zlib");
 const script = () => fs.readFileSync(path.join(__dirname, "uia.ps1"), "utf8");
+// An encoded command, not -File: inside a packaged app the script sits in app.asar. The
+// script is gzipped inside a small loader: encoded whole it passed Windows' 32,767-character
+// command line (12-16, "spawn ENAMETOOLONG"), and this keeps it off the disk.
+function loader() {
+  const gz = zlib.gzipSync(Buffer.from(script(), "utf8")).toString("base64");
+  return (
+    "$z = New-Object IO.Compression.GZipStream((New-Object IO.MemoryStream(,[Convert]::FromBase64String('" +
+    gz +
+    "'))), [IO.Compression.CompressionMode]::Decompress); " +
+    "$s = (New-Object IO.StreamReader($z, [Text.Encoding]::UTF8)).ReadToEnd(); " +
+    "Invoke-Expression $s"
+  );
+}
 
 class Uia {
   constructor(spawn = spawnProcess, timeout = 3000) {
@@ -21,8 +35,7 @@ class Uia {
   }
   start() {
     if (this.ready) return this.ready;
-    // An encoded command, not -File: inside a packaged app the script sits in app.asar.
-    const encoded = Buffer.from(script(), "utf16le").toString("base64");
+    const encoded = Buffer.from(loader(), "utf16le").toString("base64");
     const child = this.spawn(
       "powershell.exe",
       [
@@ -85,6 +98,44 @@ class Uia {
     const answer = await this.ask({ op: "page", max });
     if (answer.error) throw Error(String(answer.error).slice(0, 200));
     return cleanPage(answer.page, max);
+  }
+  // Open windows and browser tabs named like `name` (AIOS switch_to). Window handles stay
+  // here: the kernel gets an id that only this computer's last search can turn back.
+  async windows({ name = "" } = {}) {
+    const want = typeof name === "string" ? name.trim().slice(0, 120) : "";
+    if (!want) return [];
+    const answer = await this.ask({ op: "windows", name: want });
+    if (answer.error) throw Error(String(answer.error).slice(0, 200));
+    this.found = new Map();
+    const now = Date.now();
+    return (Array.isArray(answer.windows) ? answer.windows : [])
+      .slice(0, 20)
+      .map((w) => {
+        const id = require("node:crypto").randomBytes(8).toString("hex");
+        this.found.set(id, { hwnd: Number(w.hwnd), at: now });
+        return {
+          id,
+          title: str(w.title, 200),
+          process: str(w.process, 60),
+          ...(typeof w.tab === "string" ? { tab: str(w.tab, 200) } : {}),
+          exact: w.exact === true,
+        };
+      });
+  }
+  async focus(id) {
+    const hit = typeof id === "string" ? this.found?.get(id) : undefined;
+    if (!hit || Date.now() - hit.at > 300000)
+      throw Error(
+        "Opensky only switches to a window its own last search found.",
+      );
+    const answer = await this.ask({ op: "focus", hwnd: hit.hwnd });
+    if (answer.ok !== true)
+      throw Error(
+        String(answer.error || "The window did not come to the front.").slice(
+          0,
+          200,
+        ),
+      );
   }
   async ask(fields) {
     await this.start();
@@ -192,4 +243,4 @@ function clean(a) {
   };
 }
 
-module.exports = { Uia, clean };
+module.exports = { Uia, clean, loader };

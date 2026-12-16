@@ -14,6 +14,8 @@
 //   ← desktop_files_request {name, folder?}              → desktop_files {files: [{id, name, folder, modified, exact}]}
 //   ← desktop_open_file {id}                             → desktop_open_result {ok, error?}
 //   ← desktop_page_request {max_chars}                   → desktop_page {page: {title, url, process, text, truncated}} | {error}
+//   ← desktop_windows_request {name}                     → desktop_windows {windows: [{id, title, process, tab?, exact}]}
+//   ← desktop_focus_window {id}                          → desktop_open_result {ok, error?}
 //   ← desktop_open_url {url}                             → desktop_open_result {ok, error?} (http/https, new tab)
 //   → desktop_turn {request_id, text, preferences?, frame, platform}   ← desktop_status {text}
 //   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame}
@@ -119,6 +121,8 @@ class Aios {
             desktop_urls: typeof this.openUrl === "function",
             // Read the web page in front as text (read_page): browsers only, during a request.
             desktop_page: typeof this.page === "function",
+            // Find an open window or browser tab by name and bring it to the front (switch_to).
+            desktop_windows: typeof this.windows?.search === "function",
             runtime: "opensky",
             name: os.hostname().slice(0, 64),
           },
@@ -213,6 +217,26 @@ class Aios {
         ok,
         ...(ok ? {} : { error }),
       });
+    }
+    if (type === "desktop_windows_request" || type === "desktop_focus_window") {
+      let reply;
+      try {
+        if (!this.turn) throw Error("No request is running.");
+        reply =
+          type === "desktop_windows_request"
+            ? {
+                type: "desktop_windows",
+                windows: await this.windows.search(msg.name),
+              }
+            : (await this.windows.focus(msg.id),
+              { type: "desktop_open_result", ok: true });
+      } catch (e) {
+        reply =
+          type === "desktop_windows_request"
+            ? { type: "desktop_windows", error: e.message }
+            : { type: "desktop_open_result", ok: false, error: e.message };
+      }
+      return this.send({ ...reply, request_id: rid });
     }
     if (type === "desktop_page_request") {
       let page = null,

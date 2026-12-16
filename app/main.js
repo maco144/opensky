@@ -711,6 +711,10 @@ function connect() {
       ? {
           state: (query) => uia.snapshot(query),
           page: (maxChars) => uia.page({ maxChars }),
+          windows: {
+            search: (name) => uia.windows({ name }),
+            focus: (id) => uia.focus(id),
+          },
         }
       : {}),
     files,
