@@ -1,6 +1,11 @@
 # Opensky UI Automation reader: one JSON request per line on stdin, one JSON answer per line.
-# Reads only: the window in front, the focused control and named controls. Never a password.
+# Reads only: the window in front, the focused control, named controls, and the text of the
+# web page in a browser in front. Never a password.
 $ErrorActionPreference = "Stop"
+# UTF-8 both ways: the console's own code page turned every non-Latin character into "?"
+# (12-16: a page in several languages read as "???").
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+[Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
@@ -100,9 +105,61 @@ function Find($h, $text) {
   }
   ,$hits
 }
+# The web page in front, as text, for AIOS read_page. Browsers only; password values are never
+# part of a page's text (UI Automation masks them). Address from the address bar's value.
+$Browsers = @("brave", "chrome", "msedge", "firefox", "opera", "vivaldi", "arc")
+$AddressNames = @("Address and search bar", "Search with Google or enter address", "Search or enter address")
+function Page($max) {
+  $h = [OskyWin]::GetForegroundWindow(); $pid0 = 0; [void][OskyWin]::GetWindowThreadProcessId($h, [ref]$pid0)
+  $sb = New-Object System.Text.StringBuilder 512; [void][OskyWin]::GetWindowText($h, $sb, 512)
+  $proc = ""; try { $proc = (Get-Process -Id $pid0).ProcessName } catch {}
+  if ($Browsers -notcontains $proc.ToLower()) { return @{ error = "The window in front is not a browser." } }
+  $root = $AE::FromHandle($h)
+  $scope = [System.Windows.Automation.TreeScope]::Descendants
+  $isDoc = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
+  $doc = $null
+  # Chromium builds its tree for the first UI Automation client that asks: a moment, then again.
+  for ($try = 0; $try -lt 3 -and $null -eq $doc; $try++) {
+    $doc = $root.FindFirst($scope, $isDoc); if ($null -eq $doc) { Start-Sleep -Milliseconds 300 }
+  }
+  $url = ""
+  foreach ($n in $AddressNames) {
+    $c = New-Object System.Windows.Automation.AndCondition(
+      (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)),
+      (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $n)))
+    $e = $root.FindFirst($scope, $c)
+    if ($e) { try { $url = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch {}; break }
+  }
+  $text = $null
+  if ($doc) {
+    try { $text = $doc.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText($max + 1) } catch {}
+    if ([string]::IsNullOrWhiteSpace($text)) {
+      # No text pattern: the names of the page's text, in order, bounded.
+      $parts = New-Object System.Collections.Generic.List[string]; $len = 0
+      $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+      $stack = New-Object System.Collections.Generic.Stack[object]; $stack.Push($doc)
+      $sw = [Diagnostics.Stopwatch]::StartNew(); $seen = 0
+      while ($stack.Count -gt 0 -and $seen -lt 4000 -and $sw.ElapsedMilliseconds -lt 1500 -and $len -le $max) {
+        $el = $stack.Pop(); $seen++
+        try { $cc = $el.Current; if (-not $cc.IsPassword -and $cc.Name -and (TypeName $cc.ControlType) -in @("Text", "Hyperlink", "Button", "ListItem", "Heading")) { $parts.Add($cc.Name); $len += $cc.Name.Length + 1 } } catch {}
+        $kids = New-Object System.Collections.Generic.List[object]
+        $k = $walker.GetFirstChild($el); while ($k) { $kids.Add($k); $k = $walker.GetNextSibling($k) }
+        for ($i = $kids.Count - 1; $i -ge 0; $i--) { $stack.Push($kids[$i]) }
+      }
+      $text = $parts -join "`n"
+    }
+  }
+  if ($null -eq $doc) { return @{ error = "The page has not exposed its text yet; try again in a moment." } }
+  $cut = $text.Length -gt $max
+  @{ page = @{ title = $sb.ToString(); url = $url; process = $proc; text = $(if ($cut) { $text.Substring(0, $max) } else { $text }); truncated = $cut } }
+}
 [Console]::Out.WriteLine('{"ready":true}'); [Console]::Out.Flush()
 while ($null -ne ($line = [Console]::In.ReadLine())) {
-  try { $req = $line | ConvertFrom-Json; $sw0 = [Diagnostics.Stopwatch]::StartNew(); $ans = Snapshot ([int]$req.controls) ([string]$req.expect) ([string]$req.find); $ans.ms = $sw0.ElapsedMilliseconds; $ans.id = $req.id }
+  try {
+    $req = $line | ConvertFrom-Json; $sw0 = [Diagnostics.Stopwatch]::StartNew()
+    if ($req.op -eq "page") { $ans = Page ([int]$req.max) } else { $ans = Snapshot ([int]$req.controls) ([string]$req.expect) ([string]$req.find) }
+    $ans.ms = $sw0.ElapsedMilliseconds; $ans.id = $req.id
+  }
   catch { $ans = @{ id = $null; error = $_.Exception.Message } }
   [Console]::Out.WriteLine(($ans | ConvertTo-Json -Depth 5 -Compress)); [Console]::Out.Flush()
 }

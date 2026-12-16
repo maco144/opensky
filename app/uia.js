@@ -39,6 +39,8 @@ class Uia {
     this.ready = new Promise((resolve, reject) => {
       this.waiting.push({ resolve, reject, ready: true });
     });
+    // A streaming UTF-8 decoder: a character split across two chunks stays whole.
+    child.stdout.setEncoding?.("utf8");
     child.stdout.on("data", (data) => this.receive(String(data)));
     const gone = () => {
       if (this.child !== child) return;
@@ -69,14 +71,25 @@ class Uia {
     }
   }
   async snapshot({ controls = 0, expect = "", find = "" } = {}) {
-    await this.start();
-    const request = {
-      id: ++this.id,
+    const answer = await this.ask({
       controls: Math.max(0, Math.min(60, controls | 0)),
       expect: typeof expect === "string" ? expect.slice(0, 5000) : "",
       find: typeof find === "string" ? find.slice(0, 120) : "",
-    };
-    const answer = await new Promise((resolve, reject) => {
+    });
+    if (answer.error) throw Error(answer.error);
+    return clean(answer);
+  }
+  // The web page in front as text (AIOS read_page): {title, url, process, text, truncated}.
+  async page({ maxChars = 12000 } = {}) {
+    const max = Math.max(500, Math.min(12000, maxChars | 0));
+    const answer = await this.ask({ op: "page", max });
+    if (answer.error) throw Error(String(answer.error).slice(0, 200));
+    return cleanPage(answer.page, max);
+  }
+  async ask(fields) {
+    await this.start();
+    const request = { id: ++this.id, ...fields };
+    return new Promise((resolve, reject) => {
       const entry = { resolve, reject };
       this.waiting.push(entry);
       this.child.stdin.write(JSON.stringify(request) + "\n");
@@ -88,8 +101,6 @@ class Uia {
         this.close();
       }, this.timeout);
     });
-    if (answer.error) throw Error(answer.error);
-    return clean(answer);
   }
   close() {
     const child = this.child;
@@ -105,6 +116,21 @@ class Uia {
 
 const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
 const int = (v) => (Number.isFinite(v) ? Math.round(v) : null);
+function cleanPage(p, max) {
+  if (!p || typeof p !== "object") throw Error("The page could not be read.");
+  const text = str(p.text, max)
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return {
+    title: str(p.title, 300),
+    url: str(p.url, 2000),
+    process: str(p.process, 40),
+    text,
+    truncated: p.truncated === true,
+  };
+}
 // Only the fields the kernel uses, typed and capped.
 function clean(a) {
   const f = a.focused;

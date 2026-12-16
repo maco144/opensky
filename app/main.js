@@ -707,7 +707,12 @@ function connect() {
       }
       ui("paused", !!on);
     },
-    ...(uia ? { state: (query) => uia.snapshot(query) } : {}),
+    ...(uia
+      ? {
+          state: (query) => uia.snapshot(query),
+          page: (maxChars) => uia.page({ maxChars }),
+        }
+      : {}),
     files,
     // Opens it in its usual app; "" on success, else why not.
     openPath: (file) => shell.openPath(file),

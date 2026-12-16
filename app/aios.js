@@ -13,6 +13,7 @@
 //   ← desktop_state_request {controls?, expect?, find?}               → desktop_state {state} (Windows UI Automation)
 //   ← desktop_files_request {name, folder?}              → desktop_files {files: [{id, name, folder, modified, exact}]}
 //   ← desktop_open_file {id}                             → desktop_open_result {ok, error?}
+//   ← desktop_page_request {max_chars}                   → desktop_page {page: {title, url, process, text, truncated}} | {error}
 //   ← desktop_open_url {url}                             → desktop_open_result {ok, error?} (http/https, new tab)
 //   → desktop_turn {request_id, text, preferences?, frame, platform}   ← desktop_status {text}
 //   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame}
@@ -116,6 +117,8 @@ class Aios {
             desktop_files: typeof this.files?.search === "function",
             // Open a web address in a new tab of the default browser (open_url, web_search).
             desktop_urls: typeof this.openUrl === "function",
+            // Read the web page in front as text (read_page): browsers only, during a request.
+            desktop_page: typeof this.page === "function",
             runtime: "opensky",
             name: os.hostname().slice(0, 64),
           },
@@ -209,6 +212,23 @@ class Aios {
         request_id: rid,
         ok,
         ...(ok ? {} : { error }),
+      });
+    }
+    if (type === "desktop_page_request") {
+      let page = null,
+        error;
+      try {
+        if (!this.turn) throw Error("No request is running.");
+        page = await this.page(msg.max_chars);
+      } catch (e) {
+        error = e.message;
+      }
+      return this.send({
+        type: "desktop_page",
+        request_id: rid,
+        ...(page
+          ? { page }
+          : { error: error || "The page could not be read." }),
       });
     }
     if (type === "desktop_open_url") {
