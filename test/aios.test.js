@@ -570,3 +570,58 @@ test("the request's words travel alone; settings go apart", async () => {
     "Reply in the language of the latest request.",
   );
 });
+
+test("web addresses: opened only during a request, only http(s), never with a login", async () => {
+  const { webAddress } = require("../app/aios");
+  assert.equal(
+    webAddress("https://github.com/x?y=1"),
+    "https://github.com/x?y=1",
+  );
+  for (const bad of [
+    "javascript:alert(1)",
+    "file:///C:/Windows",
+    "https://a:b@bank.example",
+    "ms-settings:",
+    "nope",
+  ])
+    assert.throws(() => webAddress(bad), undefined, bad);
+  const opened = [];
+  const { c } = client({ openUrl: async (u) => opened.push(u) });
+  await c.ask("go to github.com");
+  const k = Kernel.last;
+  assert.equal(k.of("register")[0].capabilities.desktop_urls, true);
+  await k.say({
+    type: "desktop_open_url",
+    request_id: "u1",
+    url: "file:///C:/Windows/system32/calc.exe",
+  });
+  await tick();
+  assert.equal(k.of("desktop_open_result").at(-1).ok, false);
+  await k.say({
+    type: "desktop_open_url",
+    request_id: "u2",
+    url: "https://github.com",
+  });
+  await tick();
+  assert.equal(k.of("desktop_open_result").at(-1).ok, true);
+  assert.deepEqual(opened, ["https://github.com/"]);
+  const rid = k.of("desktop_turn")[0].request_id;
+  k.say({
+    type: "desktop_turn_done",
+    request_id: rid,
+    ok: true,
+    text: "Opened.",
+  });
+  await tick();
+  await k.say({
+    type: "desktop_open_url",
+    request_id: "u3",
+    url: "https://github.com",
+  });
+  await tick();
+  assert.equal(
+    k.of("desktop_open_result").at(-1).error,
+    "No request is running.",
+  );
+  assert.equal(opened.length, 1);
+});
