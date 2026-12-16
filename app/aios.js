@@ -13,7 +13,7 @@
 //   ← desktop_state_request {controls?, expect?, find?}               → desktop_state {state} (Windows UI Automation)
 //   ← desktop_files_request {name, folder?}              → desktop_files {files: [{id, name, folder, modified, exact}]}
 //   ← desktop_open_file {id}                             → desktop_open_result {ok, error?}
-//   → desktop_turn {request_id, text, frame, platform}   ← desktop_status {text}
+//   → desktop_turn {request_id, text, preferences?, frame, platform}   ← desktop_status {text}
 //   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame}
 //   ← desktop_act {request_id, steps}                    → desktop_act_result {request_id, ok, result|error}
 //   ← desktop_approval {approval_id, summary}            → desktop_approval_response {approval_id, approved}
@@ -368,7 +368,12 @@ class Aios {
     this.send({
       type: "desktop_turn",
       request_id: id,
-      text: [this.preferences, text].filter(Boolean).join("\n").slice(0, 4000),
+      // The words alone: AIOS recipes match them as said. Settings travel apart (12-15: with
+      // the language line in front, no recipe ever matched a real request).
+      text: String(text || "").slice(0, 4000),
+      ...(this.preferences
+        ? { preferences: String(this.preferences).slice(0, 4000) }
+        : {}),
       frame,
       platform: platformName[process.platform] || "computer",
     });
