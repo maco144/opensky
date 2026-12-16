@@ -157,3 +157,47 @@ test("only typed, capped fields leave, never a password field's name, never off-
     },
   ]);
 });
+
+test("the page in front comes back as tidy, capped text", async () => {
+  const asked = [];
+  const uia = new Uia(
+    fakeSpawn((req) => {
+      asked.push(req);
+      return req.op === "page"
+        ? {
+            id: req.id,
+            page: {
+              title: "Cable - Brave",
+              url: "https://shop.example.com/cable",
+              process: "brave",
+              text:
+                "USB-C cable  \r\n\r\n\r\n\r\nPrice: $12.99" +
+                "x".repeat(20000),
+              truncated: true,
+              secret: "not passed on",
+            },
+          }
+        : { id: req.id, foreground: { title: "", process: "" } };
+    }),
+  );
+  const page = await uia.page({ maxChars: 600 });
+  assert.deepStrictEqual(asked.at(-1), { id: 1, op: "page", max: 600 });
+  assert.strictEqual(page.title, "Cable - Brave");
+  assert.strictEqual(page.url, "https://shop.example.com/cable");
+  assert.ok(page.text.startsWith("USB-C cable\n\nPrice: $12.99"));
+  assert.ok(page.text.length <= 600);
+  assert.strictEqual(page.truncated, true);
+  assert.strictEqual(page.secret, undefined);
+  uia.close();
+});
+
+test("a page that cannot be read says why", async () => {
+  const uia = new Uia(
+    fakeSpawn((req) => ({
+      id: req.id,
+      error: "The window in front is not a browser.",
+    })),
+  );
+  await assert.rejects(uia.page(), /not a browser/);
+  uia.close();
+});

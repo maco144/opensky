@@ -625,3 +625,41 @@ test("web addresses: opened only during a request, only http(s), never with a lo
   );
   assert.equal(opened.length, 1);
 });
+
+test("the page is read only while a request runs", async () => {
+  const reads = [];
+  const { c } = client({
+    page: async (n) => (
+      reads.push(n),
+      {
+        title: "T",
+        url: "https://a.example",
+        process: "brave",
+        text: "hi",
+        truncated: false,
+      }
+    ),
+  });
+  await c.ask("summarize this page");
+  const k = Kernel.last;
+  assert.equal(k.of("register")[0].capabilities.desktop_page, true);
+  await k.say({
+    type: "desktop_page_request",
+    request_id: "g1",
+    max_chars: 12000,
+  });
+  await tick();
+  assert.equal(k.of("desktop_page").at(-1).page.text, "hi");
+  assert.deepEqual(reads, [12000]);
+  const rid = k.of("desktop_turn")[0].request_id;
+  k.say({ type: "desktop_turn_done", request_id: rid, ok: true, text: "Done" });
+  await tick();
+  await k.say({
+    type: "desktop_page_request",
+    request_id: "g2",
+    max_chars: 12000,
+  });
+  await tick();
+  assert.equal(k.of("desktop_page").at(-1).error, "No request is running.");
+  assert.equal(reads.length, 1);
+});
