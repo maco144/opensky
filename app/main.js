@@ -129,6 +129,39 @@ const ui = (name, data) =>
   !bar.isDestroyed() && bar.webContents.send("ui", name, data);
 const status = (text) => ui("status", text);
 const primary = () => screen.getPrimaryDisplay();
+// The display AIOS works on: the one the window in front is on (Windows), so a window on a
+// second monitor is what AIOS sees, clicks and measures. Set by its frames and UI Automation
+// reads; act() and the overlay use it until the next. null: the primary, as before.
+let aiosDisplay = null;
+function frontDisplay() {
+  if (process.platform !== "win32" || typeof driver.rect !== "function")
+    return primary();
+  // While you type in the bar, the window in front is the bar: use the one before it.
+  const win =
+    bar && !bar.isDestroyed() && bar.isFocused() ? previous : driver.active?.();
+  const r = win ? driver.rect(win) : null;
+  if (!r) return primary();
+  return screen.getDisplayMatching(screen.screenToDipRect(null, r));
+}
+const physical = (d) => screen.dipToScreenRect(null, d.bounds);
+// A still of one display for AIOS: desktopCapturer's thumbnail at most 1440 on the long side,
+// as the stream's frames are. Null when that display is not among the sources.
+async function displayFrame(d) {
+  const p = physical(d);
+  const k = Math.min(1, 1440 / Math.max(p.width, p.height));
+  const sources = await desktopCapturer.getSources({
+    types: ["screen"],
+    thumbnailSize: {
+      width: Math.round(p.width * k),
+      height: Math.round(p.height * k),
+    },
+  });
+  const src = sources.find((s) => s.display_id === String(d.id));
+  if (!src || src.thumbnail.isEmpty()) return null;
+  return (
+    "data:image/jpeg;base64," + src.thumbnail.toJPEG(78).toString("base64")
+  );
+}
 const apiKey = () => readKey(provider(), config, safeStorage);
 const permissionState = () =>
   permissions(process.platform, systemPreferences, driver.hypr);
@@ -426,7 +459,10 @@ async function media(kind, arg) {
   });
 }
 function mark(s) {
-  if (!overlay.isVisible()) overlay.setBounds(primary().bounds);
+  const b = (aiosDisplay ?? primary()).bounds;
+  const o = overlay.getBounds();
+  if (!overlay.isVisible() || o.x !== b.x || o.y !== b.y || o.width !== b.width)
+    overlay.setBounds(b);
   overlay.showInactive();
   overlay.webContents.send("mark", s);
   clearTimeout(clearMarks);
@@ -462,7 +498,9 @@ async function act(steps, localOnly = false) {
   disarm();
   if (!localOnly) shortcuts.reset();
   const token = epoch;
-  const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
+  const bounds = driver.hypr
+    ? await driver.monitor()
+    : (aiosDisplay ?? primary()).bounds;
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
     result = "";
@@ -625,6 +663,7 @@ function connect() {
   clearTimeout(idleTimer);
   if (live) return live;
   const mode = provider();
+  aiosDisplay = null; // a new connection starts on the primary until AIOS looks
   const key = apiKey();
   if (mode === "vercel" && !key)
     throw Error("Add your Vercel AI Gateway API key in Settings.");
@@ -693,6 +732,14 @@ function connect() {
       if (background !== true) prepare();
       await settled;
       if (token !== epoch) return "";
+      if (mode === "aios" && process.platform === "win32") {
+        // The display of the window in front, the same one UI Automation measures and act()
+        // clicks on. No still of it: no frame, never the primary's in its place (the model
+        // would plan clicks for a screen they do not land on).
+        aiosDisplay = frontDisplay();
+        if (aiosDisplay.id !== primary().id)
+          return (await displayFrame(aiosDisplay).catch(() => null)) || "";
+      }
       return media("frame");
     },
     arm,
@@ -709,10 +756,15 @@ function connect() {
     },
     ...(uia
       ? {
-          state: (query) => uia.snapshot(query),
+          // Boxes measured on the display AIOS works on, the same one its clicks go to.
+          state: (query) => {
+            aiosDisplay = frontDisplay();
+            return uia.snapshot({ ...query, screen: physical(aiosDisplay) });
+          },
           page: (maxChars) => uia.page({ maxChars }),
           folder: (name) => uia.folder(name),
-          marks: (max) => uia.marks({ max }),
+          marks: (max) =>
+            uia.marks({ max, screen: physical(aiosDisplay ?? frontDisplay()) }),
           windows: {
             search: (name) => uia.windows({ name }),
             focus: (id) => uia.focus(id),
