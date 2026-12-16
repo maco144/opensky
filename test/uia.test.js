@@ -158,6 +158,29 @@ test("only typed, capped fields leave, never a password field's name, never off-
   ]);
 });
 
+test("a check box says whether it is ticked; only a true or false passes", () => {
+  const box = (checked) => ({
+    type: "CheckBox",
+    name: "Remember me",
+    enabled: true,
+    exact: true,
+    x: 10,
+    y: 10,
+    w: 20,
+    h: 20,
+    ...(checked === undefined ? {} : { checked }),
+  });
+  const out = clean({
+    foreground: { title: "Sign in", process: "brave" },
+    matches: [box(true), box(false), box(undefined), box("yes")],
+  });
+  assert.deepEqual(
+    out.matches.map((m) => m.checked),
+    [true, false, undefined, undefined],
+  );
+  assert.equal("checked" in out.matches[2], false);
+});
+
 test("the page in front comes back as tidy, capped text", async () => {
   const asked = [];
   const uia = new Uia(

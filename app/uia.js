@@ -238,6 +238,7 @@ function clean(a) {
               name: str(c.name, 80),
               enabled: c.enabled !== false,
               exact: c.exact === true,
+              ...(typeof c.checked === "boolean" ? { checked: c.checked } : {}),
               x: int(c.x),
               y: int(c.y),
               w: int(c.w),
