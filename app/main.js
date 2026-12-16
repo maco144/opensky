@@ -711,6 +711,8 @@ function connect() {
     files,
     // Opens it in its usual app; "" on success, else why not.
     openPath: (file) => shell.openPath(file),
+    // A new tab of the default browser.
+    openUrl: (url) => shell.openExternal(url),
     // After a typed yes: hand focus back and let the keys come up before acting.
     settle: async () => {
       await release();

@@ -13,6 +13,7 @@
 //   ← desktop_state_request {controls?, expect?, find?}               → desktop_state {state} (Windows UI Automation)
 //   ← desktop_files_request {name, folder?}              → desktop_files {files: [{id, name, folder, modified, exact}]}
 //   ← desktop_open_file {id}                             → desktop_open_result {ok, error?}
+//   ← desktop_open_url {url}                             → desktop_open_result {ok, error?} (http/https, new tab)
 //   → desktop_turn {request_id, text, preferences?, frame, platform}   ← desktop_status {text}
 //   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame}
 //   ← desktop_act {request_id, steps}                    → desktop_act_result {request_id, ok, result|error}
@@ -113,6 +114,8 @@ class Aios {
             desktop_state: typeof this.state === "function",
             // Find a file by name in your folders and open one it found (open_file recipe).
             desktop_files: typeof this.files?.search === "function",
+            // Open a web address in a new tab of the default browser (open_url, web_search).
+            desktop_urls: typeof this.openUrl === "function",
             runtime: "opensky",
             name: os.hostname().slice(0, 64),
           },
@@ -197,6 +200,24 @@ class Aios {
         const file = this.files.resolve(msg.id);
         const failed = await this.openPath(file);
         if (failed) throw Error(String(failed).slice(0, 200));
+        ok = true;
+      } catch (e) {
+        error = e.message;
+      }
+      return this.send({
+        type: "desktop_open_result",
+        request_id: rid,
+        ok,
+        ...(ok ? {} : { error }),
+      });
+    }
+    if (type === "desktop_open_url") {
+      // Only while a request runs; only http(s), with no login in the address.
+      let ok = false,
+        error;
+      try {
+        if (!this.turn) throw Error("No request is running.");
+        await this.openUrl(webAddress(msg.url));
         ok = true;
       } catch (e) {
         error = e.message;
@@ -420,6 +441,23 @@ class Aios {
     this.error(message);
   }
 }
+// The address as Opensky will open it, or an Error: http/https only, no user or password.
+function webAddress(raw) {
+  if (typeof raw !== "string" || raw.length > 2000)
+    throw Error("No web address.");
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw Error("Not a web address.");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:")
+    throw Error("Opensky only opens http and https addresses.");
+  if (url.username || url.password)
+    throw Error("Opensky does not open an address with a login in it.");
+  return url.href;
+}
+
 // "continue" / "go on" / "resume" carry on a paused turn; "stop" / "cancel" end it.
 function pauseAnswerOf(text) {
   const t = String(text || "")
@@ -435,4 +473,4 @@ function pauseAnswerOf(text) {
   if (/^(stop|cancel|no|never mind|nevermind|abort)$/.test(t)) return "stop";
   return null;
 }
-module.exports = { Aios, answerOf, pauseAnswerOf, socketUrl };
+module.exports = { Aios, answerOf, pauseAnswerOf, socketUrl, webAddress };
