@@ -763,6 +763,9 @@ function connect() {
           },
           page: (maxChars) => uia.page({ maxChars }),
           folder: (name) => uia.folder(name),
+          ...(process.platform === "win32"
+            ? { power: (action) => require("./power").power(action) }
+            : {}),
           marks: (max) =>
             uia.marks({ max, screen: physical(aiosDisplay ?? frontDisplay()) }),
           windows: {

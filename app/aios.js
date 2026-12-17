@@ -17,6 +17,7 @@
 //   ← desktop_windows_request {name}                     → desktop_windows {windows: [{id, title, process, tab?, exact}]}
 //   ← desktop_focus_window {id}                          → desktop_open_result {ok, error?}
 //   ← desktop_folder_request {folder}                    → desktop_folder {path, shown} | {error} (six own folders)
+//   ← desktop_power {action}                             → desktop_power_result {ok, error?} (restart, shutdown, signout, lock; Windows)
 //   ← desktop_marks_request {max}                        → desktop_marks {marks: [{type, name, password?, x, y, w, h}]}
 //   ← desktop_open_url {url}                             → desktop_open_result {ok, error?} (http/https, new tab)
 //   → desktop_turn {request_id, text, preferences?, frame, platform}   ← desktop_status {text}
@@ -129,6 +130,8 @@ class Aios {
             desktop_folders: typeof this.folder === "function",
             // The visible interactive controls as boxes, numbered on the screenshot (Set-of-Mark).
             desktop_marks: typeof this.marks === "function",
+            // Restart, shut down, sign out or lock this computer (the power recipe; Windows).
+            desktop_power: typeof this.power === "function",
             runtime: "opensky",
             name: os.hostname().slice(0, 64),
           },
@@ -227,6 +230,19 @@ class Aios {
         ok,
         ...(ok ? {} : { error }),
       });
+    }
+    if (type === "desktop_power") {
+      let reply;
+      try {
+        if (!this.turn) throw Error("No request is running.");
+        if (typeof this.power !== "function")
+          throw Error("This computer cannot do that from Opensky.");
+        this.power(String(msg.action || ""));
+        reply = { type: "desktop_power_result", ok: true };
+      } catch (e) {
+        reply = { type: "desktop_power_result", ok: false, error: e.message };
+      }
+      return this.send({ ...reply, request_id: rid });
     }
     if (type === "desktop_marks_request") {
       let reply;

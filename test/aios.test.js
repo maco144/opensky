@@ -723,6 +723,28 @@ test("marks only while a request runs", async () => {
   assert.equal(k.of("desktop_marks").at(-1).error, "No request is running.");
 });
 
+test("power only while a request runs, and only if this computer offers it", async () => {
+  const asked = [];
+  const { c } = client({ power: (a) => asked.push(a) });
+  await c.ask("restart the computer");
+  const k = Kernel.last;
+  assert.equal(k.of("register")[0].capabilities.desktop_power, true);
+  await k.say({ type: "desktop_power", request_id: "p1", action: "restart" });
+  await tick();
+  assert.equal(k.of("desktop_power_result").at(-1).ok, true);
+  assert.deepEqual(asked, ["restart"]);
+  const rid = k.of("desktop_turn")[0].request_id;
+  k.say({ type: "desktop_turn_done", request_id: rid, ok: true, text: "Done" });
+  await tick();
+  await k.say({ type: "desktop_power", request_id: "p2", action: "restart" });
+  await tick();
+  assert.equal(
+    k.of("desktop_power_result").at(-1).error,
+    "No request is running.",
+  );
+  assert.deepEqual(asked, ["restart"]);
+});
+
 test("folder lookup only while a request runs", async () => {
   const { c } = client({
     folder: async (f) => ({
