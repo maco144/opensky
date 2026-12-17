@@ -11,7 +11,7 @@
 // Wire (JSON over the socket):
 //   → auth {token}, register {node_id, capabilities: {desktop: true, desktop_state, runtime: "opensky"}}
 //   ← desktop_state_request {controls?, expect?, find?}               → desktop_state {state} (Windows UI Automation)
-//   ← desktop_files_request {name, folder?}              → desktop_files {files: [{id, name, folder, modified, exact}]}
+//   ← desktop_files_request {name, folder?, launchers?}  → desktop_files {files: [{id, name, folder, modified, exact, launcher?}]}
 //   ← desktop_open_file {id}                             → desktop_open_result {ok, error?}
 //   ← desktop_page_request {max_chars}                   → desktop_page {page: {title, url, process, text, truncated}} | {error}
 //   ← desktop_windows_request {name}                     → desktop_windows {windows: [{id, title, process, tab?, exact}]}
@@ -193,7 +193,11 @@ class Aios {
         error;
       try {
         files = this.files
-          ? await this.files.search({ name: msg.name, folder: msg.folder })
+          ? await this.files.search({
+              name: msg.name,
+              folder: msg.folder,
+              launchers: msg.launchers === true,
+            })
           : null;
       } catch (e) {
         error = e.message;

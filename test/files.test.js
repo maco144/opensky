@@ -97,3 +97,34 @@ test("the modified date is local time, as the person reads it", async () => {
   );
   assert.match(hit.modified, /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
 });
+
+test("scripts and shortcuts only when asked for, and only from the top of a Desktop", async () => {
+  const h = home();
+  const put = (rel) => {
+    fs.mkdirSync(path.dirname(path.join(h, rel)), { recursive: true });
+    fs.writeFileSync(path.join(h, rel), "x");
+  };
+  put("Desktop/claudash.cmd");
+  put("Desktop/tools/claudash-old.cmd"); // inside a folder on the Desktop
+  put("Documents/claudash.bat"); // not the Desktop
+  put("OneDrive/Desktop/claudash.lnk");
+  put("Desktop/claudash.exe"); // a program: never
+  put("Desktop/claudash.ps1"); // PowerShell: never
+  const f = new Files({ home: h });
+  assert.deepEqual(
+    await f.search({ name: "claudash" }),
+    [],
+    "not unless asked",
+  );
+  const got = await f.search({ name: "claudash", launchers: true });
+  assert.deepEqual(got.map((g) => g.name + " " + g.folder).sort(), [
+    "claudash.cmd ~/Desktop",
+    "claudash.lnk ~/OneDrive/Desktop",
+  ]);
+  assert.ok(got.every((g) => g.launcher === true));
+  const cmd = got.find((g) => g.name === "claudash.cmd");
+  assert.equal(f.resolve(cmd.id), path.join(h, "Desktop", "claudash.cmd"));
+  // A search without launchers forgets the ids that could run one.
+  await f.search({ name: "trip notes" });
+  assert.throws(() => f.resolve(cmd.id), /last search/);
+});

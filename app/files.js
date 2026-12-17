@@ -1,7 +1,10 @@
 // Find a file by name in the person's own folders, for the AIOS open_file recipe.
 // Only the matches leave this computer (name, folder, modified), never a listing. A file
 // is opened only if this computer's own last search returned it, and only documents,
-// pictures and media: never a program, script, shortcut or macro-enabled Office file.
+// pictures and media. Scripts and shortcuts (cmd, bat, lnk, url) only when the request asked
+// for them (AIOS sets it when the person said "desktop" or named one) and only from the top of
+// a Desktop folder, where people put their own launchers (12-16: Alex's claudash.cmd). Never a
+// program (exe, msi), PowerShell or a macro-enabled Office file.
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
@@ -35,6 +38,7 @@ const local = (ms) => {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
+const LAUNCHERS = new Set(["cmd", "bat", "lnk", "url"]);
 const extOf = (name) => path.extname(name).slice(1).toLowerCase();
 const openable = (name) => OPENABLE.has(extOf(name));
 
@@ -59,8 +63,18 @@ class Files {
     this.found = new Map(); // id → {file, at}: what the last search returned
   }
 
+  // The top of a Desktop folder: ~/Desktop or ~/OneDrive*/Desktop, not a folder inside it.
+  isDesktop(dir) {
+    const rel = path.relative(this.home, dir).split(path.sep);
+    return (
+      (rel.length === 1 && rel[0].toLowerCase() === "desktop") ||
+      (rel.length === 2 &&
+        /^onedrive/i.test(rel[0]) &&
+        rel[1].toLowerCase() === "desktop")
+    );
+  }
   // Breadth first, no symlinks, no hidden or tool folders; stops at maxEntries or ms.
-  async search({ name, folder } = {}) {
+  async search({ name, folder, launchers = false } = {}) {
     const want = String(name || "")
       .trim()
       .toLowerCase()
@@ -92,7 +106,14 @@ class Files {
         const full = path.join(dir, e.name);
         if (e.isDirectory()) {
           if (!SKIP.has(lower)) queue.push(full);
-        } else if (e.isFile() && lower.includes(want) && openable(e.name)) {
+        } else if (
+          e.isFile() &&
+          lower.includes(want) &&
+          (openable(e.name) ||
+            (launchers === true &&
+              LAUNCHERS.has(extOf(e.name)) &&
+              this.isDesktop(dir)))
+        ) {
           if (where && !this.shown(dir).toLowerCase().includes(where)) continue;
           const stem = lower.slice(
             0,
@@ -102,6 +123,7 @@ class Files {
             full,
             name: e.name,
             exact: lower === want || stem === want,
+            launcher: !openable(e.name),
           });
         }
       }
@@ -117,10 +139,11 @@ class Files {
     const now = Date.now();
     return hits.slice(0, 20).map((h) => {
       const id = crypto.randomBytes(8).toString("hex");
-      this.found.set(id, { file: h.full, at: now });
+      this.found.set(id, { file: h.full, at: now, launcher: h.launcher });
       return {
         id,
         name: h.name,
+        ...(h.launcher ? { launcher: true } : {}),
         folder: this.shown(path.dirname(h.full)),
         modified: h.mtime ? local(h.mtime) : "",
         exact: h.exact,
@@ -141,9 +164,16 @@ class Files {
     const hit = typeof id === "string" ? this.found.get(id) : undefined;
     if (!hit || Date.now() - hit.at > this.keepMs)
       throw Error("Opensky only opens a file its own last search found.");
-    if (!openable(hit.file))
-      throw Error("Opensky only opens documents, pictures and media.");
+    const ok =
+      openable(hit.file) ||
+      (hit.launcher === true &&
+        LAUNCHERS.has(extOf(hit.file)) &&
+        this.isDesktop(path.dirname(hit.file)));
+    if (!ok)
+      throw Error(
+        "Opensky only opens documents, pictures, media, and scripts or shortcuts on your Desktop.",
+      );
     return hit.file;
   }
 }
-module.exports = { Files, openable, OPENABLE };
+module.exports = { Files, openable, OPENABLE, LAUNCHERS };
