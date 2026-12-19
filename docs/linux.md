@@ -1,6 +1,6 @@
 # Linux and Omarchy
 
-The Linux x64 build works with **X11** and has experimental support for **Omarchy with Hyprland**. On Hyprland, use one active display. Opensky can’t control other Wayland desktops yet. Run it as your regular user. Don’t grant root or raw input device access.
+The Linux x64 build works with **X11** and has experimental support for **Omarchy with Hyprland**. On Hyprland, use one active display. It also controls the AIOS desktop ([section 6](#6-the-aios-desktop)). Opensky can’t control other Wayland desktops yet. Run it as your regular user. Don’t grant root or raw input device access.
 
 ## 1. Install the desktop tools
 
@@ -71,7 +71,7 @@ Close private windows and open a blank document. Try these commands in the Opens
 | `type Hello` | The word “Hello” appears in the document when focus returns. |
 | `scroll down` | Point at a scrollable page and check that it moves. |
 
-If you use display scaling, check that the pointer lands where you expect. **Stop if a click is off target.** On Linux, Opensky can detect pointer movement during a task but can’t reliably detect when you start typing.
+If you use display scaling, check that the pointer lands where you expect. **Stop if a click is off target.** On X11 and Hyprland, Opensky can detect pointer movement during a task but can’t reliably detect when you start typing.
 
 ## 5. Let AIOS read controls by name
 
@@ -88,11 +88,23 @@ Start Chromium browsers (Brave, Chrome) with `--force-renderer-accessibility`. W
 - **Where a control is:** under Wayland an app doesn’t know where its own window is, so Opensky asks the compositor. If the two can’t be matched, it says so rather than guess.
 - **Not on Linux yet:** switching windows by name, saving into a folder by name, and restart or shut down.
 
-## 6. Let AIOS arrange windows
+## 6. The AIOS desktop
 
-This needs the AIOS desktop, `aios-compositor` from the AIOS repository: a desktop of its own in a window of yours. While one runs, the AIOS connection in Settings has **Let AIOS see and arrange my windows**, off until you tick it. AIOS then gets each window’s app, title and place in that desktop, and can move, hide or raise it. It never sees the windows of the desktop around it, and never moves the keyboard away from the window you are typing in.
+`aios-compositor`, from the AIOS repository, is a desktop of its own in a window of yours. Let it start Opensky:
 
-Opensky can run inside that desktop or beside it. Inside, it also reads controls there by name. It can’t click, type or take screenshots in it yet, so anything that needs those does not work there.
+```sh
+aios-compositor --hands "opensky" google-chrome --ozone-platform=wayland --force-renderer-accessibility
+```
+
+Opensky can then click, type and take screenshots there, with nothing else to install. No other program on that desktop can. It never sees the desktop around it. Ctrl + Space shows the bar, Esc stops a task, and Ctrl + Alt + Space starts Opensky again if you quit it. Only one Opensky runs at a time: quit one that is already open outside it first.
+
+- **You come first.** Nothing is clicked or typed while you hold a key or a mouse button, and typing stops before a key of yours reaches the app.
+- **The screen is checked.** If a window or a menu is in the way that was not there when AIOS looked, it does not click. It looks again.
+- **Not there yet:** `record`, and anything listed above as not on Linux.
+
+**Arranging windows.** While an AIOS desktop runs, the AIOS connection in Settings has **Let AIOS see and arrange my windows**, off until you tick it. AIOS then gets each window’s app, title and place in that desktop, and can move, hide or raise it. It never sees the windows of the desktop around it, and never moves the keyboard away from the window you are typing in.
+
+This also works from an Opensky running beside that desktop, but only one it started can click and type in it.
 
 ## If something doesn’t work
 
