@@ -1,4 +1,5 @@
-// "Let AIOS see and arrange my windows" (Windows, off until you tick it in Settings).
+// "Let AIOS see and arrange my windows" (Windows, and the AIOS desktop on Linux; off until you
+// tick it in Settings).
 //
 // A second, standing connection to your AIOS kernel. The one in aios.js exists only around a
 // request and acts only during one; this one can do nothing but list this computer's open
@@ -29,7 +30,7 @@ const server = () =>
   (process.env.AIOS_URL || "https://eudaimonia.win").replace(/\/+$/, "");
 
 class Surfaces {
-  // arrange: app/arrange.js. displays(): work areas in physical pixels. held(): a key or a
+  // arrange: app/arrange.js, or app/compositor.js on Linux. displays(): work areas in physical pixels. held(): a key or a
   // mouse button is down. state(text): what the tray says.
   constructor({ token, arrange, displays, held, state }, Socket = WebSocket) {
     Object.assign(this, { token, arrange, displays, held, Socket });

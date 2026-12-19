@@ -203,14 +203,40 @@ async function displayFrame(d) {
 const apiKey = () => readKey(provider(), config, safeStorage);
 const tip = (text) =>
   tray?.setToolTip(windowNote ? text + "\n" + windowNote : text);
-// On only when you ticked it, on Windows, with AIOS as the connection.
+// On only when you ticked it, with AIOS as the connection: on Windows, and on Linux for the
+// AIOS desktop, from when it starts until it closes.
 function linkWindows() {
   windowLink?.stop();
   windowLink = null;
-  if (process.platform !== "win32" || !config.aiosWindows) return;
+  if (!(process.platform === "win32" || linux) || !config.aiosWindows) return;
   const token = provider() === "aios" && apiKey();
   if (!token) return;
   const { Surfaces } = require("./surfaces");
+  const state = (text) => {
+    windowNote = text;
+    tip(voice ? listeningTip() : "Opensky");
+  };
+  if (linux) {
+    const { Compositor } = require("./compositor");
+    const desktop = new Compositor({
+      up: () => link.start(),
+      down: () => link.stop(),
+    });
+    const link = new Surfaces({
+      token,
+      state,
+      arrange: desktop,
+      held: () => desktop.held(),
+      displays: () => desktop.displays(),
+    });
+    windowLink = {
+      stop: () => {
+        desktop.stop();
+        link.stop();
+      },
+    };
+    return desktop.start();
+  }
   const { Arrange } = require("./arrange");
   windowLink = new Surfaces({
     token,
@@ -227,10 +253,7 @@ function linkWindows() {
           ...screen.dipToScreenRect(null, d.workArea),
         }));
     },
-    state: (text) => {
-      windowNote = text;
-      tip(voice ? listeningTip() : "Opensky");
-    },
+    state,
   });
   windowLink.start();
 }
@@ -282,6 +305,10 @@ function settings() {
     shortcut,
     autoListen: !!config.autoListen,
     aiosWindows: !!config.aiosWindows,
+    // Whether there are windows here that AIOS could arrange.
+    canArrange:
+      process.platform === "win32" ||
+      (linux && require("./compositor").sockets().length > 0),
     onboarded: !!config.onboarded,
     platform: process.platform,
     hypr: !!driver.hypr,

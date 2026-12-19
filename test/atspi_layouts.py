@@ -1,7 +1,10 @@
 """Run by atspi.test.js: atspi.py against small trees with the numbers real apps gave."""
 import importlib.util
 import json
+import socket
 import sys
+import tempfile
+import threading
 import types
 import unittest
 
@@ -276,5 +279,36 @@ class Compositors(unittest.TestCase):
         w = self.ask(A.sway, {("swaymsg", "-r", "-t", "get_tree"): json.dumps(tree)})
         self.assertEqual(w["box"], (2, 25, 1596, 1173))
 
+
+    def test_the_aios_desktop_says_it_itself(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, hear = d + "/wayland-2.sock", socket.socket(socket.AF_UNIX)
+            self.addCleanup(hear.close)
+            hear.bind(path)
+            hear.listen()
+
+            def ask(windows):
+                def answer():
+                    s, _ = hear.accept()
+                    with s:
+                        self.assertEqual(json.loads(s.recv(100)), {"op": "list"})
+                        s.sendall(json.dumps({"ok": True, "windows": windows}).encode() + b"\n")
+                t = threading.Thread(target=answer)
+                t.start()
+                try:
+                    return A.aios(path)
+                finally:
+                    t.join()
+
+            one = {"id": 4, "pid": 7, "title": "t", "front": True, "x": 9, "y": 9, "width": 9, "height": 9,
+                   "seen": {"x": 0, "y": 0, "width": 1600, "height": 1000}}
+            w = ask([{**one, "id": 5, "front": False}, one])
+            self.assertEqual((w["id"], w["pid"], w["box"]), ("4", 7, (0, 0, 1600, 1000)))
+            self.assertIsNone(ask([{**one, "front": False}]))
+            with self.assertRaises(A.Fail):
+                A.aios(d + "/none.sock")
+            # Only from inside it.
+            self.assertIsNotNone(A.compositor({"AIOS_DESKTOP": path, "WAYLAND_DISPLAY": "wayland-2"}))
+            self.assertIsNone(A.compositor({"AIOS_DESKTOP": path, "WAYLAND_DISPLAY": "wayland-0"}))
 
 unittest.main()

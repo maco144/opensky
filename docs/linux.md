@@ -88,6 +88,12 @@ Start Chromium browsers (Brave, Chrome) with `--force-renderer-accessibility`. W
 - **Where a control is:** under Wayland an app doesn’t know where its own window is, so Opensky asks the compositor. If the two can’t be matched, it says so rather than guess.
 - **Not on Linux yet:** switching windows by name, saving into a folder by name, and restart or shut down.
 
+## 6. Let AIOS arrange windows
+
+This needs the AIOS desktop, `aios-compositor` from the AIOS repository: a desktop of its own in a window of yours. While one runs, the AIOS connection in Settings has **Let AIOS see and arrange my windows**, off until you tick it. AIOS then gets each window’s app, title and place in that desktop, and can move, hide or raise it. It never sees the windows of the desktop around it, and never moves the keyboard away from the window you are typing in.
+
+Opensky can run inside that desktop or beside it. Inside, it also reads controls there by name. It can’t click, type or take screenshots in it yet, so anything that needs those does not work there.
+
 ## If something doesn’t work
 
 - **The bar or pointer is misplaced.** The bar uses XWayland for positioning. On Hyprland, Opensky reads the display size and cursor position with `hyprctl` and moves the pointer with the Lua dispatcher. See [Omarchy bindings](https://github.com/basecamp/omarchy/blob/master/config/hypr/bindings.lua) and [Hyprland dispatchers](https://wiki.hypr.land/configuring/core/dispatchers/).

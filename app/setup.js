@@ -223,7 +223,7 @@ async function loadProvider(login = false, detect = false, refresh = false) {
     $("key").value = "";
   }
   warning();
-  $("aiosWindowsRow").hidden = id !== "aios" || prefs.platform !== "win32";
+  $("aiosWindowsRow").hidden = id !== "aios" || !prefs.canArrange;
   $("api").hidden = !cred;
   $("plan").hidden = id !== "chatgpt";
   $("localPanel").hidden =
