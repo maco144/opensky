@@ -23,7 +23,7 @@
 //   ← desktop_focus_window {id}                          → desktop_open_result {ok, error?}
 //   ← desktop_folder_request {folder}                    → desktop_folder {path, shown} | {error} (six own folders)
 //   ← desktop_power {action}                             → desktop_power_result {ok, error?} (restart, shutdown, signout, lock; Windows)
-//   ← desktop_marks_request {max}                        → desktop_marks {marks: [{type, name, password?, x, y, w, h}]}
+//   ← desktop_marks_request {max, types?}                → desktop_marks {marks: [{type, name, password?, x, y, w, h}]}
 //   ← desktop_open_url {url}                             → desktop_open_result {ok, error?} (http/https, new tab)
 //   → desktop_turn {request_id, text, preferences?, frame, platform}   ← desktop_status {text}
 //   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame, view?}
@@ -277,7 +277,10 @@ class Aios {
       let reply;
       try {
         if (!this.turn) throw Error("No request is running.");
-        reply = { type: "desktop_marks", marks: await this.marks(msg.max) };
+        reply = {
+          type: "desktop_marks",
+          marks: await this.marks(msg.max, msg.types),
+        };
       } catch (e) {
         reply = { type: "desktop_marks", error: e.message };
       }

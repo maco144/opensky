@@ -131,17 +131,48 @@ function Snapshot($maxControls, $expect, $find) {
 }
 $Clickable = @("Button", "MenuItem", "Hyperlink", "TabItem", "CheckBox", "RadioButton", "ListItem",
                "SplitButton", "ComboBox", "TreeItem", "Edit", "Document", "Text", "Image", "DataItem")
+# Many sites move the real check box off the page, or shrink it to a pixel, and draw their own on
+# its label (designsystem.digital.gov, measured 12-19: x = -30028). It still toggles. Where the
+# person sees it is what comes after it; with nothing visible there it is not on the screen, or
+# is hidden from people on purpose, and stays unfound.
+$Boxes = @("CheckBox", "RadioButton")
+function Seen($r) { $r -and $r.w -gt 0 -and $r.h -gt 0 }
+function Drawn($el) {
+  $w = [System.Windows.Automation.TreeWalker]::RawViewWalker; $name = $el.Current.Name.Trim(); $next = $true
+  foreach ($s in @($w.GetNextSibling($el), $w.GetPreviousSibling($el))) {
+    $mine = $next; $next = $false
+    if (-not $s) { continue }
+    $c = $s.Current
+    # Its own words, or the nameless picture after it. The one before it is another box's.
+    if ($c.IsOffscreen -or @("Group", "Text", "Image") -notcontains (TypeName $c.ControlType)) { continue }
+    $n = "$($c.Name)".Trim()
+    if ($n -ne $name -and -not ($mine -and -not $n)) { continue }
+    $r = Norm $c.BoundingRectangle
+    if ((Seen $r) -and $r.h -le 250) { return $r }
+  }
+  # A browser may leave its label out altogether. Then: its row in the visible group it is in,
+  # if the Tab key reaches it (a trap for bots is kept from people's keyboards too).
+  $p = $w.GetParent($el); $b = Norm $el.Current.BoundingRectangle
+  if (-not $p -or -not $b -or -not $el.Current.IsKeyboardFocusable) { return }
+  $g = Norm $p.Current.BoundingRectangle; $f = Norm $AE::FromHandle([OskyWin]::GetForegroundWindow()).Current.BoundingRectangle
+  if ((TypeName $p.Current.ControlType) -ne "Group" -or $p.Current.IsOffscreen -or -not (Seen $g) -or -not $f) { return }
+  $y = $b.y + $b.h / 2
+  if ($y -ge [Math]::Max($g.y, $f.y) -and $y -le [Math]::Min($g.y + $g.h, $f.y + $f.h)) { @{ x = $g.x; y = $b.y; w = $g.w; h = [Math]::Max(1, $b.h) } }
+}
 function Hit($el) {
   $cc = $el.Current
   if ($cc.IsPassword) { return $null }
   $r = Norm $cc.BoundingRectangle
-  if ($cc.IsOffscreen) {
+  $type = TypeName $cc.ControlType
+  if ($Boxes -contains $type -and ($cc.IsOffscreen -or -not (Seen $r))) {
+    if (-not $cc.IsEnabled -or -not (How $el $type)) { return $null }   # never by a click: it is not there
+    $r = Drawn $el
+  } elseif ($cc.IsOffscreen) {
     # An option further down a list that AIOS has open: it can be chosen, though not clicked.
-    if (-not $script:Opened -or (TypeName $cc.ControlType) -ne "ListItem" -or -not (How $el "ListItem")) { return $null }
+    if (-not $script:Opened -or $type -ne "ListItem" -or -not (How $el "ListItem")) { return $null }
     $r = @{ x = 0; y = 0; w = 1; h = 1 }
   }
-  if (-not $r -or $r.w -le 0 -or $r.h -le 0) { return $null }
-  $type = TypeName $cc.ControlType
+  if (-not (Seen $r)) { return $null }
   if ($Clickable -notcontains $type) { return $null }
   $hit = @{ type = $type; name = $cc.Name.Substring(0, [Math]::Min(80, $cc.Name.Length)); enabled = $cc.IsEnabled; x = $r.x; y = $r.y; w = $r.w; h = $r.h }
   # Whether a check box is ticked or a radio button chosen, so AIOS clicks only to change it.
@@ -255,11 +286,14 @@ function Press($ref, $on) {
 # a cache request (a whole page in ~75 ms, measured 12-16 in Brave), never a password's value.
 $MarkTypes = @("Button", "MenuItem", "Hyperlink", "TabItem", "CheckBox", "RadioButton", "ListItem",
                "SplitButton", "ComboBox", "TreeItem", "Edit", "DataItem")
-function Marks($max) {
+# $types: only these, so a page full of links cannot use up $max before its check boxes.
+function Marks($max, $types) {
   $h = [OskyWin]::GetForegroundWindow()
   if ($h -eq [IntPtr]::Zero) { return @{ marks = @() } }
-  $conds = foreach ($t in $MarkTypes) { New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::$t) }
-  $or = New-Object System.Windows.Automation.OrCondition(,[System.Windows.Automation.Condition[]]$conds)
+  $want = @($MarkTypes | Where-Object { -not $types -or $types -contains $_ })
+  $conds = @(foreach ($t in $want) { New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::$t) })
+  # An "or" of one condition is refused.
+  $or = if ($conds.Count -eq 1) { $conds[0] } else { New-Object System.Windows.Automation.OrCondition(,[System.Windows.Automation.Condition[]]$conds) }
   $on = New-Object System.Windows.Automation.PropertyCondition($AE::IsOffscreenProperty, $false)
   $cond = New-Object System.Windows.Automation.AndCondition($or, $on)
   $cr = New-Object System.Windows.Automation.CacheRequest
@@ -280,6 +314,18 @@ function Marks($max) {
     $n = [string]$c.Name
     [void]$out.Add(@{ type = (TypeName $c.ControlType); name = $n.Substring(0, [Math]::Min(60, $n.Length)); password = $c.IsPassword; x = $r.x; y = $r.y; w = $r.w; h = $r.h })
     if ($out.Count -ge $max) { break }
+  }
+  # Looking for a name ($types): the boxes a page draws itself, too (Drawn).
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  foreach ($t in @($Boxes | Where-Object { $types -contains $_ })) {
+    $is = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::$t)
+    foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $is)) {
+      if ($out.Count -ge $max -or $sw.ElapsedMilliseconds -gt 600) { break }
+      $c = $e.Current
+      if (-not $c.IsEnabled -or -not $c.Name -or (-not $c.IsOffscreen -and (Seen (Norm $c.BoundingRectangle)))) { continue }
+      $r = Drawn $e
+      if ($r) { [void]$out.Add(@{ type = $t; name = $c.Name.Substring(0, [Math]::Min(60, $c.Name.Length)); x = $r.x; y = $r.y; w = $r.w; h = $r.h }) }
+    }
   }
   @{ marks = $out.ToArray() }
 }
@@ -419,7 +465,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $s = $req.screen
     $screen = if ($s -and [int]$s.width -gt 0 -and [int]$s.height -gt 0) { New-Object System.Drawing.Rectangle([int]$s.x, [int]$s.y, [int]$s.width, [int]$s.height) } else { $Primary }
     if ($req.op -eq "page") { $ans = Page ([int]$req.max) }
-    elseif ($req.op -eq "marks") { $ans = Marks ([Math]::Max(1, [Math]::Min(120, [int]$req.max))) }
+    elseif ($req.op -eq "marks") { $ans = Marks ([Math]::Max(1, [Math]::Min(300, [int]$req.max))) $req.types }
     elseif ($req.op -eq "press") { $ans = Press ([int]$req.ref) $req.on }
     elseif ($req.op -eq "folder") { $ans = KnownFolder ([string]$req.name) }
     elseif ($req.op -eq "windows") { $ans = WindowsMatching ([string]$req.name) }

@@ -275,7 +275,7 @@ test("the helper's command line stays well inside Windows' limit and carries the
   const { loader } = require("../app/uia");
   const encoded = Buffer.from(loader(), "utf16le").toString("base64");
   assert.ok(
-    encoded.length < 24000,
+    encoded.length < 27000, // Windows refuses 32,767
     `command line is ${encoded.length} characters`,
   );
   const gz = loader().match(/FromBase64String\('([^']+)'\)/)[1];
@@ -365,6 +365,37 @@ test("marks: boxes of the visible controls; a password field gives no name, off-
     { type: "Button", name: "Save", x: 100, y: 200, w: 40, h: 20 },
     { type: "Edit", name: "", password: true, x: 100, y: 250, w: 200, h: 20 },
   ]);
+  uia.close();
+});
+
+test("marks of some types only: known ones are passed on, and more of them are read", async () => {
+  const asked = [];
+  const uia = new Uia(
+    fakeSpawn((req) => {
+      asked.push(req);
+      return {
+        id: req.id,
+        marks: Array.from({ length: 200 }, (_, i) => ({
+          type: "CheckBox",
+          name: "Box " + i,
+          x: 1,
+          y: 2,
+          w: 30,
+          h: 20,
+        })),
+      };
+    }),
+  );
+  const marks = await uia.marks({
+    max: 500,
+    types: ["CheckBox", "Document", 7],
+  });
+  assert.deepEqual(asked[0].types, ["CheckBox"]);
+  assert.equal(asked[0].max, 300);
+  assert.equal(marks.length, 200);
+  await uia.marks({ max: 500, types: ["Document"] });
+  assert.equal("types" in asked[1], false, "nothing known: every type");
+  assert.equal(asked[1].max, 120);
   uia.close();
 });
 
