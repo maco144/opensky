@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
-Add-Type @"
+Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, UIAutomationProvider @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class OskyWin {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -39,6 +39,17 @@ public static class OskyWin {
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
   [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  // Classic Win32 and WinForms controls: .NET's own providers give them their type, patterns
+  // and "this is a password". It loads them by walking the call stack and dies on a PowerShell
+  // frame, silently, and then every one is a bare Pane whose name is its text: a password box's
+  // is the password (measured 12-18). On a thread of its own there is no such frame.
+  public static string Proxies() {
+    string err = null;
+    var t = new System.Threading.Thread(() => {
+      try { System.Windows.Automation.ClientSettings.RegisterClientSideProviders(new System.Windows.Automation.ClientSideProviderDescription[0]); }
+      catch (Exception e) { err = e.Message; } });
+    t.Start(); t.Join(); return err;
+  }
   // Bring a window to the front. Windows lets only the foreground thread hand the foreground
   // on, so join its input queue for the moment of the switch.
   public static bool Focus(IntPtr h) {
@@ -59,6 +70,10 @@ public static class OskyWin {
 try { $pm = [OskyWin]::SetProcessDpiAwarenessContext([IntPtr]::new(-4)) } catch { $pm = $false }
 if (-not $pm) { [void][OskyWin]::SetProcessDPIAware() }
 $AE = [System.Windows.Automation.AutomationElement]
+# Must come before anything else touches UI Automation. Without them a Pane may be a password
+# box, so its name stays here (NameOf).
+$Proxies = -not [OskyWin]::Proxies()
+function NameOf($c) { if (-not $Proxies -and $c.ControlType -eq [System.Windows.Automation.ControlType]::Pane) { "" } else { $c.Name } }
 $Primary = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $screen = $Primary
 function Norm($r) {
@@ -79,10 +94,9 @@ function Snapshot($maxControls, $expect, $find) {
   $out = @{ foreground = @{ title = $sb.ToString(); process = $proc; pid = $pid0 } }
   try {
     $f = $AE::FocusedElement; $c = $f.Current
-    # id: the control's automation id. A Windows file dialog's file name box is 1001, and on
-    # Windows 11 it reads as a Pane whose name is what it holds (measured 12-16).
+    # id: the control's automation id. A Windows file dialog's file name box is 1001.
     $aid = [string]$c.AutomationId
-    $foc = @{ type = (TypeName $c.ControlType); name = $c.Name; password = $c.IsPassword; id = $aid.Substring(0, [Math]::Min(64, $aid.Length)) }
+    $foc = @{ type = (TypeName $c.ControlType); name = (NameOf $c); password = $c.IsPassword; id = $aid.Substring(0, [Math]::Min(64, $aid.Length)) }
     if (-not $c.IsPassword) {
       $t = TextOf $f
       if ($t -ne $null) {
@@ -104,7 +118,7 @@ function Snapshot($maxControls, $expect, $find) {
         $child = $walker.GetFirstChild($el)
         while ($child -ne $null) { $queue.Enqueue($child); $child = $walker.GetNextSibling($child) }
         $cc = $el.Current
-        if ($cc.Name -and -not $cc.IsOffscreen -and -not $cc.IsPassword) {
+        if ((NameOf $cc) -and -not $cc.IsOffscreen -and -not $cc.IsPassword) {
           $r = Norm $cc.BoundingRectangle
           if ($r) { [void]$controls.Add(@{ type = (TypeName $cc.ControlType); name = $cc.Name.Substring(0, [Math]::Min(80, $cc.Name.Length)); x = $r.x; y = $r.y; w = $r.w; h = $r.h }) }
         }

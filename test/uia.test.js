@@ -443,3 +443,15 @@ test("press: the last search's own ids only, one press a search, and what failed
   }
   uia.close();
 });
+
+// The helper runs only on Windows; measured there 12-18. These are the two lines that keep a
+// classic app's password box from reading as a Pane named after its password.
+test("the Win32 providers load before UI Automation is used, and without them a Pane has no name", () => {
+  const ps = require("node:fs").readFileSync(
+    require("node:path").join(__dirname, "..", "app", "uia.ps1"),
+    "utf8",
+  );
+  const load = ps.indexOf("$Proxies = -not [OskyWin]::Proxies()");
+  assert.ok(load > 0 && load < ps.search(/\$AE::/));
+  assert.doesNotMatch(ps, /name = \$c\.Name;/);
+});
