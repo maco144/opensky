@@ -23,6 +23,9 @@
 //   ← desktop_focus_window {id}                          → desktop_open_result {ok, error?}
 //   ← desktop_folder_request {folder}                    → desktop_folder {path, shown} | {error} (six own folders)
 //   ← desktop_power {action}                             → desktop_power_result {ok, error?} (restart, shutdown, signout, lock; Windows)
+//   ← desktop_teach {action}                             → desktop_teach_result {ok, recording, count, events?, full?, error?}
+//       start, status, stop, cancel: record a demonstration (teach.js; Windows). It starts only on
+//       a request whose words ask for it; the events leave only with "stop"
 //   ← desktop_marks_request {max, types?}                → desktop_marks {marks: [{type, name, password?, x, y, w, h}]}
 //   ← desktop_open_url {url}                             → desktop_open_result {ok, error?} (http/https, new tab)
 //   → desktop_turn {request_id, text, preferences?, frame, platform}   ← desktop_status {text}
@@ -139,6 +142,8 @@ class Aios {
             desktop_marks: typeof this.marks === "function",
             // Restart, shut down, sign out or lock this computer (the power recipe; Windows).
             desktop_power: typeof this.power === "function",
+            // Record a demonstration ("watch me") for a routine (Windows).
+            desktop_teach: typeof this.teach?.start === "function",
             runtime: "opensky",
             name: os.hostname().slice(0, 64),
           },
@@ -250,6 +255,31 @@ class Aios {
         reply = { type: "desktop_power_result", ok: false, error: e.message };
       }
       return this.send({ ...reply, request_id: rid });
+    }
+    if (type === "desktop_teach") {
+      let reply;
+      try {
+        if (!this.turn) throw Error("No request is running.");
+        if (!this.teach)
+          throw Error("This computer cannot record a demonstration.");
+        let more = {};
+        if (msg.action === "start") {
+          // Your own words start it, whatever the server asks for.
+          if (!/\b(?:watch|record|learn)/i.test(this.said || ""))
+            throw Error("You did not ask to be watched.");
+          await this.teach.start();
+        } else if (msg.action === "stop") more = await this.teach.stop();
+        else if (msg.action === "cancel") this.teach.cancel();
+        else if (msg.action !== "status") throw Error("Unknown action.");
+        reply = { ok: true, ...this.teach.status(), ...more };
+      } catch (e) {
+        reply = { ok: false, error: e.message };
+      }
+      return this.send({
+        type: "desktop_teach_result",
+        request_id: rid,
+        ...reply,
+      });
     }
     if (type === "desktop_press") {
       let reply;
@@ -523,6 +553,7 @@ class Aios {
     const frame = await this.frame();
     if (!frame) return;
     this.turn = id;
+    this.said = String(text || "");
     this.arm();
     this.send({
       type: "desktop_turn",

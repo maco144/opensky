@@ -105,6 +105,29 @@ async function account(login) {
 ipcMain.handle("account", (_, login) => account(login));
 const shortcuts = new LocalCommands();
 const uia = process.platform === "win32" ? new (require("./uia").Uia)() : null;
+// "Watch me": a red sign stays on the screen for as long as it records (teach.js).
+let sign = null;
+const recorder =
+  process.platform === "win32"
+    ? new (require("./teach").Recorder)({
+        changed: (on) => {
+          if (sign && !sign.isDestroyed()) sign.destroy();
+          sign = null;
+          trayMenu();
+          if (!on) return;
+          const a = primary().workArea;
+          sign = windowFor("teach", {
+            focusable: false,
+            width: 380,
+            height: 44,
+            x: Math.round(a.x + (a.width - 380) / 2),
+            y: a.y + a.height - 56,
+          });
+          sign.setIgnoreMouseEvents(true);
+          sign.showInactive();
+        },
+      })
+    : null;
 const files = new (require("./files").Files)();
 const linux = process.platform === "linux";
 const driver = linux ? require("./linux").linux() : require("./native");
@@ -850,6 +873,7 @@ function connect() {
         }
       : {}),
     files,
+    ...(recorder ? { teach: recorder } : {}),
     // Opens it in its usual app; "" on success, else why not.
     openPath: (file) => shell.openPath(file),
     // A new tab of the default browser.
@@ -1031,6 +1055,21 @@ ipcMain.on("command", async (_, input) => {
     if (token === epoch) stop(e.message);
   }
 });
+function trayMenu() {
+  if (!tray || tray.isDestroyed()) return;
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Show Opensky", click: show },
+      { label: "Stop", click: () => stop() },
+      ...(recorder?.recording
+        ? [{ label: "Stop watching me", click: () => recorder.cancel() }]
+        : []),
+      { label: "Check for Updates…", click: () => updates.check() },
+      { type: "separator" },
+      { label: "Quit Opensky", click: () => app.quit() },
+    ]),
+  );
+}
 function windowFor(file, options) {
   const win = new BrowserWindow({
     frame: false,
@@ -1117,15 +1156,7 @@ else
     );
     tip("Opensky");
     linkWindows();
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: "Show Opensky", click: show },
-        { label: "Stop", click: () => stop() },
-        { label: "Check for Updates…", click: () => updates.check() },
-        { type: "separator" },
-        { label: "Quit Opensky", click: () => app.quit() },
-      ]),
-    );
+    trayMenu();
     tray.on("click", show);
     updates.schedule(config.automaticUpdates);
     app.on("activate", show);
@@ -1148,6 +1179,7 @@ else
     });
   });
 app.on("will-quit", () => {
+  recorder?.cancel();
   windowLink?.stop();
   uia?.close();
   live?.close();
