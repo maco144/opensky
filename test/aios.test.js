@@ -854,3 +854,39 @@ test("folder lookup only while a request runs", async () => {
   await tick();
   assert.equal(k.of("desktop_folder").at(-1).error, "No request is running.");
 });
+
+test("watching starts only on the person's own words, while a request runs", async () => {
+  const did = [];
+  const teach = {
+    start: async () => did.push("start"),
+    stop: async () => ({ events: [{ kind: "click" }], full: false }),
+    cancel: () => did.push("cancel"),
+    status: () => ({ recording: false, count: 1 }),
+  };
+  const { c } = client({ teach });
+  await c.ask("what is on my screen");
+  const k = Kernel.last;
+  assert.equal(k.of("register")[0].capabilities.desktop_teach, true);
+  const teaching = async (action) => {
+    k.say({ type: "desktop_teach", request_id: action, action });
+    await tick();
+    return k.of("desktop_teach_result").at(-1);
+  };
+  assert.match((await teaching("start")).error, /did not ask to be watched/);
+  assert.deepEqual(did, []);
+  const end = () =>
+    k.say({
+      type: "desktop_turn_done",
+      request_id: k.of("desktop_turn").at(-1).request_id,
+      ok: true,
+      text: "Done",
+    });
+  end();
+  await tick();
+  assert.equal((await teaching("stop")).error, "No request is running.");
+  await c.ask("watch me do the invoices");
+  assert.equal((await teaching("start")).ok, true);
+  assert.deepEqual(did, ["start"]);
+  assert.deepEqual((await teaching("stop")).events, [{ kind: "click" }]);
+  end();
+});

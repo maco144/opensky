@@ -33,15 +33,17 @@ const MARK_TYPES = [
   "DataItem",
 ];
 // Without its comment lines: they are a fifth of it, and the command line has a limit (below).
-const script = () =>
+const script = (file) =>
   fs
-    .readFileSync(path.join(__dirname, "uia.ps1"), "utf8")
+    .readFileSync(path.join(__dirname, file), "utf8")
     .replace(/^[ \t]*(#|\/\/).*\r?\n/gm, "");
 // An encoded command, not -File: inside a packaged app the script sits in app.asar. The
 // script is gzipped inside a small loader: encoded whole it passed Windows' 32,767-character
 // command line (12-16, "spawn ENAMETOOLONG"), and this keeps it off the disk.
-function loader() {
-  const gz = zlib.gzipSync(Buffer.from(script(), "utf8")).toString("base64");
+function loader(file = "uia.ps1") {
+  const gz = zlib
+    .gzipSync(Buffer.from(script(file), "utf8"))
+    .toString("base64");
   return (
     "$z = New-Object IO.Compression.GZipStream((New-Object IO.MemoryStream(,[Convert]::FromBase64String('" +
     gz +

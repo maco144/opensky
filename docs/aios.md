@@ -26,6 +26,16 @@ Desktop turns are for the kernel operator's account for now, because they run on
 - On Windows, when you name a button, link or check box ("click Save", "tick remember me"), Opensky presses it through UI Automation where the app allows it: your mouse pointer stays where it is. It does not press while you are typing or if another window came to the front. Filling a field (also a drop-down you can type in) and choosing from a drop-down work the same way; the text itself is still typed with the keyboard. "Click" on a list item or a text box still uses the pointer. This works in older Windows apps too.
 - Each batch is checked twice: by the kernel before it is sent, and by Opensky before it runs. A batch can't do more than eight steps.
 
+## Show AIOS a task once
+
+On Windows, say "watch me do the invoices", do the task, then say "done". AIOS lists the steps it saw; say "save" and it can repeat them. While you work you can tell it what changes from time to time ("this is the month"), and later ask for "invoices for April".
+
+- It records only between "watch me" and "done" (15 minutes at most), with a red sign on the screen. **Stop watching me** in the tray menu ends it and forgets everything.
+- It records the names of the controls you press, what a box holds when you leave it, and the addresses and window titles you go to. It does not log your keys: Enter is the only one it looks at.
+- Passwords are never read. Boxes named like a card number, PIN or one-time code are left out on this computer.
+- Everything else recorded goes to your AIOS server when you say "done", and the steps to the model it uses. "cancel" sends nothing.
+- The first time a saved task runs, AIOS asks before every step.
+
 ## Let AIOS see and arrange your windows
 
 On Windows, **Settings → Options → Let AIOS see and arrange my windows** (off until you tick it) puts your open windows in the same list as the windows on your AIOS desktop. Then "put Notepad beside Brave and hide the rest" works from the bar, from AIOS chat, or from an agent, and "undo" puts them back.
