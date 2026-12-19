@@ -800,8 +800,12 @@ function connect() {
               );
             return uia.press(id, on);
           },
-          marks: (max) =>
-            uia.marks({ max, screen: physical(aiosDisplay ?? frontDisplay()) }),
+          marks: (max, types) =>
+            uia.marks({
+              max,
+              types,
+              screen: physical(aiosDisplay ?? frontDisplay()),
+            }),
           windows: {
             search: (name) => uia.windows({ name }),
             focus: (id) => uia.focus(id),

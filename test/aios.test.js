@@ -778,16 +778,22 @@ test("pressing a control: only while a request runs, and a failure says if it ma
 
 test("marks only while a request runs", async () => {
   const { c } = client({
-    marks: async (max) => [
-      { type: "Button", name: "Save", x: 1, y: 2, w: 30, h: 20, max },
+    marks: async (max, types) => [
+      { type: "Button", name: "Save", x: 1, y: 2, w: 30, h: 20, max, types },
     ],
   });
   await c.ask("click save");
   const k = Kernel.last;
   assert.equal(k.of("register")[0].capabilities.desktop_marks, true);
-  await k.say({ type: "desktop_marks_request", request_id: "m1", max: 80 });
+  await k.say({
+    type: "desktop_marks_request",
+    request_id: "m1",
+    max: 80,
+    types: ["Button"],
+  });
   await tick();
   assert.equal(k.of("desktop_marks").at(-1).marks[0].max, 80);
+  assert.deepEqual(k.of("desktop_marks").at(-1).marks[0].types, ["Button"]);
   assert.equal(k.of("desktop_marks").at(-1).request_id, "m1");
   const rid = k.of("desktop_turn")[0].request_id;
   k.say({ type: "desktop_turn_done", request_id: rid, ok: true, text: "Done" });

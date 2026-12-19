@@ -18,6 +18,20 @@ const KNOWN_FOLDERS = [
   "music",
   "videos",
 ];
+const MARK_TYPES = [
+  "Button",
+  "MenuItem",
+  "Hyperlink",
+  "TabItem",
+  "CheckBox",
+  "RadioButton",
+  "ListItem",
+  "SplitButton",
+  "ComboBox",
+  "TreeItem",
+  "Edit",
+  "DataItem",
+];
 // Without its comment lines: they are a fifth of it, and the command line has a limit (below).
 const script = () =>
   fs
@@ -177,15 +191,21 @@ class Uia {
   }
   // Set-of-Mark: the interactive controls visible in the window in front, as boxes for AIOS to
   // number on the screenshot. Names only (a password field says so, never its value).
-  async marks({ max = 80, screen } = {}) {
+  // `types` reads only those kinds of control, and then more of them: AIOS looking for a name.
+  async marks({ max = 80, screen, types } = {}) {
+    const only = (Array.isArray(types) ? types : []).filter((t) =>
+      MARK_TYPES.includes(t),
+    );
+    const most = only.length ? 300 : 120;
     const answer = await this.ask({
       ...area(screen),
       op: "marks",
-      max: Math.max(1, Math.min(120, Number(max) || 80)),
+      max: Math.max(1, Math.min(most, Number(max) || 80)),
+      ...(only.length ? { types: only } : {}),
     });
     if (answer.error) throw Error(String(answer.error).slice(0, 200));
     return (Array.isArray(answer.marks) ? answer.marks : [])
-      .slice(0, 120)
+      .slice(0, most)
       .map((m) => ({
         type: str(m.type, 40),
         name: m.password === true ? "" : str(m.name, 60),
