@@ -23,6 +23,7 @@ Desktop turns are for the kernel operator's account for now, because they run on
 - **Stop**, Esc, a new request, or taking the mouse or keyboard ends the turn. Anything it was waiting for you to approve is denied.
 - Answering an approval at the bar is not taking over: click the bar and type `yes`.
 - On Windows, a batch that clicks or types is refused if the screen changed after the screenshot it was planned on: another window is where it would click, that window moved or closed, or a different window has the focus. AIOS looks again and plans from the new screen, so you may be asked again. Changes inside the same window are not noticed.
+- On Windows, when you name a button, link or check box ("click Save", "tick remember me"), Opensky presses it through UI Automation where the app allows it: your mouse pointer stays where it is. It does not press while you are typing or if another window came to the front. List items and text boxes are still clicked with the pointer.
 - Each batch is checked twice: by the kernel before it is sent, and by Opensky before it runs. A batch can't do more than eight steps.
 
 ## What leaves your computer

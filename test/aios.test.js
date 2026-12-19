@@ -745,6 +745,37 @@ test("window search and switching only while a request runs", async () => {
   ]);
 });
 
+test("pressing a control: only while a request runs, and a failure says if it may have pressed", async () => {
+  const calls = [];
+  const { c } = client({
+    press: async (ref, on) => {
+      calls.push([ref, on]);
+      if (ref === "gone")
+        throw Object.assign(Error("Not pressed"), { code: "not_pressed" });
+      if (ref === "late") throw Error("UI Automation did not answer.");
+      return true;
+    },
+  });
+  await c.connected();
+  const k = Kernel.last;
+  const press = async (ref, on) => {
+    k.say({ type: "desktop_press", request_id: "p", ref, on });
+    await tick();
+    const { type, request_id, ...rest } = k.of("desktop_press_result").at(-1);
+    return rest;
+  };
+  assert.equal((await press("a")).code, "not_pressed");
+  assert.deepEqual(calls, []);
+  await c.ask("click send");
+  assert.deepEqual(await press("a", true), { ok: true, pressed: true });
+  assert.equal((await press("gone")).code, "not_pressed");
+  assert.deepEqual(await press("late"), {
+    ok: false,
+    error: "UI Automation did not answer.",
+  });
+  assert.deepEqual(calls[0], ["a", true]);
+});
+
 test("marks only while a request runs", async () => {
   const { c } = client({
     marks: async (max) => [
