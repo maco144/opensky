@@ -5,6 +5,7 @@
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -233,7 +234,27 @@ def x11():
     return None
 
 
+def aios(path):
+    """The AIOS desktop (aios-compositor) says all of it itself."""
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(2)
+            s.connect(path)
+            s.sendall(b'{"op":"list"}\n')
+            with s.makefile() as answer:
+                rows = json.loads(answer.readline())["windows"]
+    except (OSError, ValueError, KeyError):
+        raise Fail("The AIOS desktop did not answer.") from None
+    w = next((w for w in rows if w["front"] and w["seen"]), None)
+    at = w and w["seen"]
+    return w and window(w["id"], w["pid"], w["title"], (at["x"], at["y"], at["width"], at["height"]))
+
+
 def compositor(env):
+    # Only from inside it: started beside it, the screen is another one.
+    desktop = env.get("AIOS_DESKTOP", "")
+    if desktop.endswith("/%s.sock" % env.get("WAYLAND_DISPLAY")):
+        return lambda: aios(desktop)
     if env.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
         return hyprland
     if env.get("SWAYSOCK") and shutil.which("swaymsg"):

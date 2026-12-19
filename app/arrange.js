@@ -8,8 +8,8 @@
 // counts an invisible border of ~7 px. A maximized or minimized window's place is where it
 // returns to (Windows' own "normal position"); only this file reads those numbers.
 const ffi = require("koffi");
+const { GONE, PRIVATE } = require("./window-rules");
 
-const GONE = "That window is gone.";
 const SHELL = new Set([
   "Progman",
   "WorkerW",
@@ -31,7 +31,6 @@ const APPS = {
   explorer: "File Explorer",
   windowsterminal: "Terminal",
 };
-const PRIVATE = /\b(?:incognito|inprivate|private (?:browsing|window|tab))\b/i;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function load() {
