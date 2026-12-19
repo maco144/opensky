@@ -302,7 +302,9 @@ test("a device with UI Automation says so, and answers state requests", async ()
     expect: "hi",
   });
   await tick();
-  assert.deepEqual(asked, [{ controls: 0, expect: "hi", find: undefined }]);
+  assert.deepEqual(asked, [
+    { controls: 0, expect: "hi", find: undefined, dialogs: undefined },
+  ]);
   assert.deepEqual(k.of("desktop_state")[0], {
     type: "desktop_state",
     request_id: "s1",

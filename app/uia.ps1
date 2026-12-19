@@ -87,7 +87,7 @@ function TextOf($el) {
   try { $vp = $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); return $vp.Current.Value } catch {}
   return $null
 }
-function Snapshot($maxControls, $expect, $find) {
+function Snapshot($maxControls, $expect, $find, $dialogs) {
   $h = [OskyWin]::GetForegroundWindow(); $pid0 = 0; [void][OskyWin]::GetWindowThreadProcessId($h, [ref]$pid0)
   $sb = New-Object System.Text.StringBuilder 512; [void][OskyWin]::GetWindowText($h, $sb, 512)
   $proc = ""; try { $proc = (Get-Process -Id $pid0).ProcessName } catch {}
@@ -127,6 +127,8 @@ function Snapshot($maxControls, $expect, $find) {
   }
   $out.controls = $controls
   if ($find -and $h -ne [IntPtr]::Zero) { $out.matches = Find $h $find }
+  # Left out when it cannot be read: "none" would be a claim.
+  if ($dialogs -and $h -ne [IntPtr]::Zero) { try { $out.dialogs = Dialogs $h } catch {} }
   $out
 }
 $Clickable = @("Button", "MenuItem", "Hyperlink", "TabItem", "CheckBox", "RadioButton", "ListItem",
@@ -329,6 +331,33 @@ function Marks($max, $types) {
   }
   @{ marks = $out.ToArray() }
 }
+# The boxes (dialogs) open inside the window in front, for AIOS to say what a click brought up, or
+# why a control is out of reach. covers: nothing else on its page can be used. A site's own box
+# does not call itself modal (geico.com, measured 12-19), and a cookie banner is a box as well, so
+# what can still be pressed outside it decides.
+function Dialogs($h) {
+  $scope = [System.Windows.Automation.TreeScope]::Descendants; $out = New-Object System.Collections.ArrayList
+  $on = New-Object System.Windows.Automation.PropertyCondition($AE::IsOffscreenProperty, $false)
+  $type = { param($t) New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::$t) }
+  $can = New-Object System.Windows.Automation.AndCondition($on, (New-Object System.Windows.Automation.OrCondition(,[System.Windows.Automation.Condition[]]@($MarkTypes | ForEach-Object { & $type $_ }))))
+  $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+  foreach ($d in $AE::FromHandle($h).FindAll($scope, (New-Object System.Windows.Automation.AndCondition($on, (& $type "Window"))))) {
+    if ($out.Count -ge 5) { break }
+    try {
+      $n = NameOf $d.Current
+      if (-not $n) { $t = $d.FindFirst($scope, (New-Object System.Windows.Automation.AndCondition($on, (& $type "Text")))); if ($t) { $n = $t.Current.Name } }
+      $covers = $false
+      try { $covers = [bool]$d.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Current.IsModal } catch {}
+      if (-not $covers) {
+        $page = $walker.GetParent($d)
+        while ($page -and (TypeName $page.Current.ControlType) -ne "Document") { $page = $walker.GetParent($page) }
+        if ($page) { $mine = $d.FindAll($scope, $can).Count; $covers = $mine -gt 0 -and $page.FindAll($scope, $can).Count -le $mine }
+      }
+      [void]$out.Add(@{ name = "$n".Substring(0, [Math]::Min(80, "$n".Length)); covers = $covers })
+    } catch {}
+  }
+  ,$out
+}
 # Controls named $text in the window in front: exact (any case) first; only if none, names
 # that contain it. Only the matches leave, never the rest of the window.
 function Find($h, $text) {
@@ -469,7 +498,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     elseif ($req.op -eq "press") { $ans = Press ([int]$req.ref) $req.on }
     elseif ($req.op -eq "folder") { $ans = KnownFolder ([string]$req.name) }
     elseif ($req.op -eq "windows") { $ans = WindowsMatching ([string]$req.name) }
-    elseif ($req.op -eq "focus") { $ans = FocusWindow ([int64]$req.hwnd) } else { $ans = Snapshot ([int]$req.controls) ([string]$req.expect) ([string]$req.find) }
+    elseif ($req.op -eq "focus") { $ans = FocusWindow ([int64]$req.hwnd) } else { $ans = Snapshot ([int]$req.controls) ([string]$req.expect) ([string]$req.find) ($req.dialogs -eq $true) }
     $ans.ms = $sw0.ElapsedMilliseconds; $ans.id = $req.id
   }
   catch { $ans = @{ id = $null; error = $_.Exception.Message } }

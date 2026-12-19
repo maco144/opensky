@@ -505,3 +505,31 @@ test("the Win32 providers load before UI Automation is used, and without them a 
   assert.ok(load > 0 && load < ps.search(/\$AE::/));
   assert.doesNotMatch(ps, /name = \$c\.Name;/);
 });
+
+test("open boxes are asked for by name and passed on typed", async () => {
+  const { uia, asked } = (() => {
+    const asked = [];
+    const uia = new Uia();
+    uia.ask = async (fields) => {
+      asked.push(fields);
+      return {
+        foreground: { title: "GEICO", process: "msedge" },
+        ...(fields.dialogs
+          ? { dialogs: [{ name: "x".repeat(200), covers: true }, { name: 3 }] }
+          : {}),
+      };
+    };
+    return { uia, asked };
+  })();
+  assert.equal("dialogs" in (await uia.snapshot()), false, "unknown, not none");
+  assert.equal("dialogs" in asked[0], false);
+  assert.deepEqual((await uia.snapshot({ dialogs: true })).dialogs, [
+    { name: "x".repeat(80), covers: true },
+    { name: "", covers: false },
+  ]);
+});
+
+test("the helper fits on a Windows command line", () => {
+  const { file, args } = new Uia().command();
+  assert.ok([file, ...args].join(" ").length < 32000);
+});
