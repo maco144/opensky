@@ -117,6 +117,44 @@ function windows() {
   const windowRect = lib.func("int GetWindowRect(void *, void *)");
   const held = lib.func("int16_t GetAsyncKeyState(int)");
   const typingPace = 10;
+  // The same calls with handles as plain numbers, to compare windows over time.
+  const handle = "uintptr_t";
+  const activeId = lib.func(handle + " GetForegroundWindow()");
+  const topWindow = lib.func(handle + " GetTopWindow(uintptr_t)");
+  const nextWindow = lib.func(handle + " GetWindow(uintptr_t, uint32_t)");
+  const isVisible = lib.func("int IsWindowVisible(uintptr_t)");
+  const isIconic = lib.func("int IsIconic(uintptr_t)");
+  const exStyle = lib.func("int32_t GetWindowLongW(uintptr_t, int)");
+  const rectOf = lib.func("int GetWindowRect(uintptr_t, void *)");
+  const className = lib.func("int GetClassNameW(uintptr_t, void *, int)");
+  const owner = lib.func(
+    "uint32_t GetWindowThreadProcessId(uintptr_t, void *)",
+  );
+  const cloaked = ffi
+    .load("dwmapi.dll")
+    .func(
+      "int32_t DwmGetWindowAttribute(uintptr_t, uint32_t, void *, uint32_t)",
+    );
+  ffi.struct("OpenskyPoint", { x: "int32_t", y: "int32_t" });
+  const fromPoint = lib.func("uintptr_t WindowFromPoint(OpenskyPoint)");
+  const ancestor = lib.func("uintptr_t GetAncestor(uintptr_t, uint32_t)");
+  const four = Buffer.alloc(4);
+  const box = Buffer.alloc(16);
+  const name = Buffer.alloc(64);
+  // A window a click could land on: shown, not see-through to clicks, not ours, not a tooltip.
+  function target(h) {
+    if (!isVisible(h) || isIconic(h) || exStyle(h, -20) & 0x20) return null;
+    owner(h, four);
+    if (four.readUInt32LE(0) === process.pid) return null;
+    if (cloaked(h, 14, four, 4) === 0 && four.readUInt32LE(0)) return null;
+    const n = className(h, name, 32);
+    if (name.toString("utf16le", 0, n * 2) === "tooltips_class32") return null;
+    if (!rectOf(h, box)) return null;
+    const [l, t, r, b] = [0, 4, 8, 12].map((o) => box.readInt32LE(o));
+    return r > l && b > t
+      ? { id: String(h), x: l, y: t, width: r - l, height: b - t }
+      : null;
+  }
   function key(code, down, unicode = false) {
     const b = Buffer.alloc(40);
     b.writeUInt32LE(1);
@@ -127,6 +165,28 @@ function windows() {
   return {
     active,
     focus,
+    // The windows on screen, front to back, and the one with the focus (view.js). `front`
+    // stands in for the focus while the bar has it.
+    view(front) {
+      const windows = [];
+      const seen = new Set();
+      // The order can change under the walk; `seen` keeps it from going round.
+      for (
+        let h = topWindow(0);
+        h && !seen.has(String(h));
+        h = nextWindow(h, 2)
+      ) {
+        seen.add(String(h));
+        const w = target(h);
+        if (w) windows.push(w);
+      }
+      return {
+        front: String(front ? ffi.address(front) : activeId()),
+        windows,
+      };
+    },
+    // The window a click at a physical point goes to now, as an id of view()'s.
+    hit: (p) => String(ancestor(fromPoint({ x: p.x, y: p.y }), 2)),
     // A window's rectangle in physical pixels, or null: which display it is on.
     rect(win) {
       if (!win) return null;

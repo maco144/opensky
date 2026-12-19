@@ -21,8 +21,10 @@
 //   ← desktop_marks_request {max}                        → desktop_marks {marks: [{type, name, password?, x, y, w, h}]}
 //   ← desktop_open_url {url}                             → desktop_open_result {ok, error?} (http/https, new tab)
 //   → desktop_turn {request_id, text, preferences?, frame, platform}   ← desktop_status {text}
-//   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame}
-//   ← desktop_act {request_id, steps}                    → desktop_act_result {request_id, ok, result|error}
+//   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame, view?}
+//   ← desktop_act {request_id, steps, view?}             → desktop_act_result {request_id, ok, result|error, code?}
+//       view: the screenshot the batch was planned on (also in desktop_turn). Given back, the
+//       batch is refused with code "stale" if other windows are in its clicks' places (view.js)
 //   ← desktop_approval {approval_id, summary}            → desktop_approval_response {approval_id, approved}
 //   → desktop_cancel {request_id}                        ← desktop_turn_done {request_id, ok, text}
 //   → desktop_pause {request_id, reason}                 ← desktop_paused {request_id, reason}
@@ -321,7 +323,12 @@ class Aios {
     }
     if (type === "desktop_frame_request") {
       const frame = await this.frame().catch(() => "");
-      return this.send({ type: "desktop_frame", request_id: rid, frame });
+      return this.send({
+        type: "desktop_frame",
+        request_id: rid,
+        frame,
+        ...this.viewOf(frame),
+      });
     }
     if (type === "desktop_act") {
       // The kernel has cleared this batch; this computer still checks every step
@@ -334,7 +341,11 @@ class Aios {
           this.settling = false;
           await this.settle?.();
         }
-        const result = await this.act(steps);
+        const result = await this.act(
+          steps,
+          false,
+          typeof msg.view === "string" ? msg.view : undefined,
+        );
         this.send({
           type: "desktop_act_result",
           request_id: rid,
@@ -347,6 +358,7 @@ class Aios {
           request_id: rid,
           ok: false,
           error: e.message,
+          ...(e.code === "stale" ? { code: "stale" } : {}),
         });
       }
       return;
@@ -400,6 +412,12 @@ class Aios {
       const text = String(msg.text || (msg.ok ? "Done" : "Stopped"));
       return this.done(text.slice(0, 2000));
     }
+  }
+
+  // The view that goes with a screenshot just taken, when this computer keeps them.
+  viewOf(frame) {
+    const view = frame ? this.view?.() : null;
+    return view ? { view } : {};
   }
 
   // ── a request ───────────────────────────────────────────────────────────
@@ -486,6 +504,7 @@ class Aios {
         ? { preferences: String(this.preferences).slice(0, 4000) }
         : {}),
       frame,
+      ...this.viewOf(frame),
       platform: platformName[process.platform] || "computer",
     });
   }
