@@ -22,6 +22,7 @@ Desktop turns are for the kernel operator's account for now, because they run on
 
 - **Stop**, Esc, a new request, or taking the mouse or keyboard ends the turn. Anything it was waiting for you to approve is denied.
 - Answering an approval at the bar is not taking over: click the bar and type `yes`.
+- On Windows, a batch that clicks or types is refused if the screen changed after the screenshot it was planned on: another window is where it would click, that window moved or closed, or a different window has the focus. AIOS looks again and plans from the new screen, so you may be asked again. Changes inside the same window are not noticed.
 - Each batch is checked twice: by the kernel before it is sent, and by Opensky before it runs. A batch can't do more than eight steps.
 
 ## What leaves your computer

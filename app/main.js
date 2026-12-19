@@ -57,6 +57,7 @@ const {
   watchMovement,
   alignWindowsPointer,
 } = require("./input-guard");
+const { Views, aims } = require("./view");
 let visibility;
 const provider = () => config.provider || availableKey(config) || "chatgpt";
 let auth;
@@ -494,13 +495,28 @@ async function openProgram(name) {
     });
   else await shell.openExternal(target);
 }
-async function act(steps, localOnly = false) {
+// The screen each AIOS screenshot showed, so a click planned on it is refused once another
+// window is in its place (view.js). Windows only: elsewhere screenshots carry no view.
+const views =
+  process.platform === "win32"
+    ? new Views(
+        () => driver.view(bar.isFocused() ? previous : null),
+        driver.hit,
+      )
+    : null;
+const onDisplay = (b, x, y) => ({
+  x: b.x + Math.min(b.width - 1, Math.round((x * b.width) / 1000)),
+  y: b.y + Math.min(b.height - 1, Math.round((y * b.height) / 1000)),
+});
+async function act(steps, localOnly = false, viewId) {
   disarm();
   if (!localOnly) shortcuts.reset();
   const token = epoch;
+  const view = viewId && views ? views.named(viewId) : null;
+  // The display the screenshot was of: a reading since may have moved aiosDisplay on.
   const bounds = driver.hypr
     ? await driver.monitor()
-    : (aiosDisplay ?? primary()).bounds;
+    : (view?.bounds ?? (aiosDisplay ?? primary()).bounds);
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
     result = "";
@@ -533,6 +549,13 @@ async function act(steps, localOnly = false) {
       );
     return current;
   };
+  if (view) {
+    const { points, keys } = aims(batch);
+    const at = points.map((p) =>
+      screen.dipToScreenPoint(p ? onDisplay(bounds, ...p) : last),
+    );
+    if (at.length || keys) await views.check(view, at, keys);
+  }
   for (const [index, s] of batch.entries()) {
     done = index; // steps finished before this one (early continues skip a counter at the end)
     const a = s.action;
@@ -584,14 +607,7 @@ async function act(steps, localOnly = false) {
     if (mac && !systemPreferences.isTrustedAccessibilityClient(false))
       throw Error("Allow Accessibility in Settings to control apps.");
     if (s.x != null && (a === "move" || pointerInput)) {
-      const p = {
-        x:
-          bounds.x +
-          Math.min(bounds.width - 1, Math.round((s.x * bounds.width) / 1000)),
-        y:
-          bounds.y +
-          Math.min(bounds.height - 1, Math.round((s.y * bounds.height) / 1000)),
-      };
+      const p = onDisplay(bounds, s.x, s.y);
       const start = last;
       const frames = config.slow ? 16 : 1;
       for (let i = 1; i <= frames; i++) {
@@ -737,11 +753,14 @@ function connect() {
         // clicks on. No still of it: no frame, never the primary's in its place (the model
         // would plan clicks for a screen they do not land on).
         aiosDisplay = frontDisplay();
+        // Before the still, not after: what opens while it is taken makes the view stale.
+        views.take(aiosDisplay.bounds);
         if (aiosDisplay.id !== primary().id)
           return (await displayFrame(aiosDisplay).catch(() => null)) || "";
       }
       return media("frame");
     },
+    ...(views ? { view: () => views.id } : {}),
     arm,
     disarm,
     asking: (on) => ui("approval", !!on),

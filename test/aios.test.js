@@ -127,6 +127,49 @@ test("the kernel's batch is validated here again before it runs", async () => {
   );
 });
 
+test("each screenshot names its view, and a batch is run against the one it names", async () => {
+  let n = 0;
+  const asked = [];
+  const { c } = client({
+    frame: async () => (n++, FRAME),
+    view: () => "v-" + n,
+    act: async (steps, localOnly, view) => {
+      asked.push([localOnly, view]);
+      if (view === "v-1")
+        throw Object.assign(Error("Not run · The screen changed"), {
+          code: "stale",
+        });
+      return "Done";
+    },
+  });
+  await c.ask("click send");
+  const k = Kernel.last;
+  assert.equal(k.of("desktop_turn")[0].view, "v-1");
+  k.say({ type: "desktop_frame_request", request_id: "f1" });
+  await tick();
+  assert.equal(k.of("desktop_frame")[0].view, "v-2");
+  const steps = [{ action: "click", x: 5, y: 5 }];
+  k.say({ type: "desktop_act", request_id: "a1", steps, view: "v-1" });
+  k.say({ type: "desktop_act", request_id: "a2", steps, view: "v-2" });
+  k.say({ type: "desktop_act", request_id: "a3", steps }); // a recipe, or an older kernel
+  await tick();
+  assert.deepEqual(asked, [
+    [false, "v-1"],
+    [false, "v-2"],
+    [false, undefined],
+  ]);
+  const [stale, ok] = k.of("desktop_act_result");
+  assert.equal(stale.ok, false);
+  assert.equal(stale.code, "stale");
+  assert.equal(ok.ok, true);
+});
+
+test("a computer that keeps no views sends none", async () => {
+  const { c } = client();
+  await c.ask("click send");
+  assert.equal("view" in Kernel.last.of("desktop_turn")[0], false);
+});
+
 test("taking over during a batch is reported to the kernel", async () => {
   const { c } = client({
     act: async () => {
