@@ -10,7 +10,7 @@
 //
 // Wire (JSON over the socket):
 //   → auth {token}, register {node_id, capabilities: {desktop: true, desktop_state, runtime: "opensky"}}
-//   ← desktop_state_request {controls?, expect?, find?}               → desktop_state {state} (Windows UI Automation)
+//   ← desktop_state_request {controls?, expect?, find?}               → desktop_state {state} (UI Automation on Windows, AT-SPI on Linux)
 //       (find: matches may carry a ref, for a control that can be pressed without the pointer)
 //       (or a field, pressed the same way: a text box takes the cursor, a drop-down opens, an option is chosen;
 //       or an edit, on a drop-down you can type in: its text box takes the cursor)
@@ -126,7 +126,7 @@ class Aios {
           node_id: this.nodeId,
           capabilities: {
             desktop: true,
-            // Windows UI Automation: what is in front and focused, read as data.
+            // UI Automation or AT-SPI: what is in front and focused, read as data.
             desktop_state: typeof this.state === "function",
             // Find a file by name in your folders and open one it found (open_file recipe).
             desktop_files: typeof this.files?.search === "function",
