@@ -133,8 +133,13 @@ $Clickable = @("Button", "MenuItem", "Hyperlink", "TabItem", "CheckBox", "RadioB
                "SplitButton", "ComboBox", "TreeItem", "Edit", "Document", "Text", "Image", "DataItem")
 function Hit($el) {
   $cc = $el.Current
-  if ($cc.IsOffscreen -or $cc.IsPassword) { return $null }
+  if ($cc.IsPassword) { return $null }
   $r = Norm $cc.BoundingRectangle
+  if ($cc.IsOffscreen) {
+    # An option further down a list that AIOS has open: it can be chosen, though not clicked.
+    if (-not $script:Opened -or (TypeName $cc.ControlType) -ne "ListItem" -or -not (How $el "ListItem")) { return $null }
+    $r = @{ x = 0; y = 0; w = 1; h = 1 }
+  }
   if (-not $r -or $r.w -le 0 -or $r.h -le 0) { return $null }
   $type = TypeName $cc.ControlType
   if ($Clickable -notcontains $type) { return $null }
@@ -150,7 +155,10 @@ function Hit($el) {
   }
   $how = How $el $type
   if ($how -and $cc.IsEnabled) {
-    $script:RefId++; $hit.ref = $script:RefId
+    $script:RefId++
+    # field: not pressed like a button. A text box takes the cursor, a drop-down opens, an
+    # option is chosen. Apart from ref, so a plain "click X" still clicks these.
+    if ($FieldTypes -contains $type) { $hit.field = $script:RefId } else { $hit.ref = $script:RefId }
     $script:Refs[$script:RefId] = @{ el = $el; how = $how; hwnd = $script:FindIn; name = $cc.Name }
   }
   $hit
@@ -163,10 +171,21 @@ $Uia = "System.Windows.Automation."
 $Patterns = @{ invoke = ([type]($Uia + "InvokePattern"))::Pattern; toggle = ([type]($Uia + "TogglePattern"))::Pattern
                select = ([type]($Uia + "SelectionItemPattern"))::Pattern; expand = ([type]($Uia + "ExpandCollapsePattern"))::Pattern }
 $Ways = @{ Button = @("toggle", "invoke", "expand"); Hyperlink = @("invoke"); MenuItem = @("invoke", "toggle", "expand")
-           SplitButton = @("invoke"); CheckBox = @("toggle"); RadioButton = @("select"); TabItem = @("select") }
+           SplitButton = @("invoke"); CheckBox = @("toggle"); RadioButton = @("select"); TabItem = @("select")
+           Edit = @("focus"); ComboBox = @("open"); ListItem = @("choose"); DataItem = @("choose") }
+$FieldTypes = @("Edit", "ComboBox", "ListItem", "DataItem")
+$Patterns.open = $Patterns.expand; $Patterns.choose = $Patterns.select
+$Opened = $null   # the drop-down Press opened, until an option is chosen or it closes
 $Refs = @{}; $RefId = 0; $FindIn = [IntPtr]::Zero
 function How($el, $type) {
-  foreach ($w in $Ways[$type]) { $p = $null; if ($el.TryGetCurrentPattern($Patterns[$w], [ref]$p)) { return $w } }
+  foreach ($w in $Ways[$type]) { if ($w -eq "focus") { if ($el.Current.IsKeyboardFocusable) { return $w } else { continue } }; $p = $null; if ($el.TryGetCurrentPattern($Patterns[$w], [ref]$p)) { return $w } }
+}
+function Closes($list) {
+  for ($i = 0; $i -lt 12; $i++) {
+    try { if ("$($list.Current.ExpandCollapseState)" -ne "Expanded") { return $true } } catch { return $true }
+    Start-Sleep -Milliseconds 40
+  }
+  $false
 }
 # Press a control the last search found. $on ($true / $false, or $null for a plain press): a box
 # that is already that way is left alone. Until `ran`, nothing has happened to the window; an
@@ -179,6 +198,12 @@ function Press($ref, $on) {
     $c = $r.el.Current
     if ($c.Name -ne $r.name) { return @{ ok = $false; ran = $false; error = "The control there changed." } }
     if (-not $c.IsEnabled) { return @{ ok = $false; ran = $false; error = "The control is greyed out now." } }
+    if ($r.how -eq "focus") {
+      # Nothing but the cursor moves, so failing is always "nothing happened".
+      $script:Refs = @{}; $r.el.SetFocus()
+      for ($i = 0; $i -lt 10; $i++) { if ($r.el.Current.HasKeyboardFocus) { return @{ ok = $true; ran = $true } }; Start-Sleep -Milliseconds 40 }
+      return @{ ok = $false; ran = $false; error = "The cursor did not go into it." }
+    }
     $p = $r.el.GetCurrentPattern($Patterns[$r.how])
     if ($null -ne $on) {
       $is = switch ($r.how) { "toggle" { $p.Current.ToggleState -eq "On" } "select" { $p.Current.IsSelected } default { $null } }
@@ -193,6 +218,13 @@ function Press($ref, $on) {
       "invoke" { $p.Invoke() }
       "toggle" { $p.Toggle() }
       "select" { $p.Select() }
+      "open" { $script:Opened = $p; if ("$($p.Current.ExpandCollapseState)" -ne "Expanded") { $p.Expand() } }
+      "choose" {
+        $p.Select(); $list = $script:Opened; $script:Opened = $null
+        # A browser's <select> takes the choice and stays open; others close by themselves, and
+        # say so a moment later. Closing one too soon is a click that opens it again (12-18).
+        if ($list -and -not (Closes $list)) { try { $list.Collapse(); [void](Closes $list) } catch {} }
+      }
       "expand" { if ($open) { $p.Collapse() } else { $p.Expand() } }
     }
   } catch { return @{ ok = $false; ran = $true; error = "The control reported an error." } }
@@ -234,7 +266,9 @@ function Marks($max) {
 # Controls named $text in the window in front: exact (any case) first; only if none, names
 # that contain it. Only the matches leave, never the rest of the window.
 function Find($h, $text) {
-  $script:Refs = @{}; $script:FindIn = $h
+  $script:Refs = @{}
+  if ($script:Opened) { try { $up = $script:FindIn -eq $h -and "$($script:Opened.Current.ExpandCollapseState)" -eq "Expanded" } catch { $up = $false }; if (-not $up) { $script:Opened = $null } }
+  $script:FindIn = $h
   $root = $AE::FromHandle($h); $hits = New-Object System.Collections.ArrayList
   $cond = New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $text, [System.Windows.Automation.PropertyConditionFlags]::IgnoreCase)
   foreach ($el in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {

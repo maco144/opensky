@@ -111,10 +111,12 @@ class Uia {
       // this helper can turn back.
       this.refs = new Map();
       for (const m of state.matches ?? []) {
-        if (!m.ref) continue;
-        const id = require("node:crypto").randomBytes(8).toString("hex");
-        this.refs.set(id, { ref: m.ref, child: this.child });
-        m.ref = id;
+        for (const key of ["ref", "field"]) {
+          if (!m[key]) continue;
+          const id = require("node:crypto").randomBytes(8).toString("hex");
+          this.refs.set(id, { ref: m[key], child: this.child });
+          m[key] = id;
+        }
       }
     }
     return state;
@@ -317,6 +319,9 @@ function clean(a) {
               exact: c.exact === true,
               ...(typeof c.checked === "boolean" ? { checked: c.checked } : {}),
               ...(Number.isInteger(c.ref) && c.ref > 0 ? { ref: c.ref } : {}),
+              ...(Number.isInteger(c.field) && c.field > 0
+                ? { field: c.field }
+                : {}),
               x: int(c.x),
               y: int(c.y),
               w: int(c.w),
