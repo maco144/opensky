@@ -281,13 +281,15 @@ test("the helper's command line stays well inside Windows' limit and carries the
   const gz = loader().match(/FromBase64String\('([^']+)'\)/)[1];
   const back = zlib.gunzipSync(Buffer.from(gz, "base64")).toString("utf8");
   const fs = require("node:fs");
-  assert.strictEqual(
-    back,
-    fs.readFileSync(
-      require("node:path").join(__dirname, "..", "app", "uia.ps1"),
-      "utf8",
-    ),
+  const whole = fs.readFileSync(
+    require("node:path").join(__dirname, "..", "app", "uia.ps1"),
+    "utf8",
   );
+  const code = whole
+    .split("\n")
+    .filter((l) => !/^\s*(#|\/\/)/.test(l))
+    .join("\n");
+  assert.strictEqual(back, code, "every line but the comment lines");
 });
 
 test("folder answers only for the six own folders, with where it is shown", async () => {
@@ -385,5 +387,59 @@ test("boxes are measured on the display AIOS works on; bad bounds fall back to t
   assert.deepEqual(asked[1].screen, second);
   assert.equal("screen" in asked[2], false);
   assert.equal("screen" in asked[3], false);
+  uia.close();
+});
+
+test("press: the last search's own ids only, one press a search, and what failed is said", async () => {
+  const asked = [];
+  let reply = { ok: true, ran: true };
+  const uia = new Uia(
+    fakeSpawn((req) => {
+      asked.push(req);
+      if (req.op === "press") return reply;
+      return {
+        foreground: { title: "x", process: "y" },
+        controls: [],
+        matches: [
+          { type: "Button", name: "Send", x: 1, y: 1, w: 9, h: 9, ref: 7 },
+          { type: "Text", name: "Send", x: 1, y: 1, w: 9, h: 9 },
+        ],
+      };
+    }),
+    50,
+  );
+  const find = async () => (await uia.snapshot({ find: "send" })).matches;
+  const [send, text] = await find();
+  assert.match(send.ref, /^[0-9a-f]{16}$/, "never the helper's own number");
+  assert.equal("ref" in text, false);
+  assert.equal(await uia.press(send.ref), true);
+  assert.deepEqual(asked.at(-1), { id: 2, op: "press", ref: 7, on: null });
+  await assert.rejects(uia.press(send.ref), { code: "not_pressed" });
+  const [old] = await find();
+  const [fresh] = await find();
+  await assert.rejects(uia.press(old.ref), { code: "not_pressed" });
+  assert.equal(asked.length, 4, "an unknown id never reaches the helper");
+
+  reply = { ok: true, ran: false };
+  assert.equal(await uia.press((await find())[0].ref, true), false);
+  assert.equal(asked.at(-1).on, true);
+  reply = { ok: false, ran: false, error: "A different window is in front." };
+  await assert.rejects(uia.press((await find())[0].ref), {
+    code: "not_pressed",
+    message: /different window/,
+  });
+  // An error, or no answer, after the press began: it may have taken.
+  for (const r of [
+    { ok: false, ran: true, error: "x" },
+    { error: "x" },
+    undefined,
+  ]) {
+    reply = r;
+    const e = await uia.press((await find())[0].ref).then(
+      () => null,
+      (err) => err,
+    );
+    assert.ok(e && e.code !== "not_pressed");
+  }
   uia.close();
 });

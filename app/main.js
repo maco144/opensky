@@ -785,6 +785,21 @@ function connect() {
           ...(process.platform === "win32"
             ? { power: (action) => require("./power").power(action) }
             : {}),
+          // The same "you have the keyboard" rule as a batch; the pointer is not used, so
+          // moving the mouse does not stop it.
+          press: (id, on) => {
+            const why = bar.isFocused()
+              ? "the bar has focus"
+              : driver.typing()
+                ? "a key is down"
+                : "";
+            if (why)
+              throw Object.assign(
+                Error("Paused · You took control (" + why + ")"),
+                { code: "not_pressed" },
+              );
+            return uia.press(id, on);
+          },
           marks: (max) =>
             uia.marks({ max, screen: physical(aiosDisplay ?? frontDisplay()) }),
           windows: {

@@ -1,8 +1,9 @@
-// Windows UI Automation, read only: the window in front, the focused control and,
+// Windows UI Automation: the window in front, the focused control and,
 // when asked, named controls with their positions (0-1000 on the primary screen).
 // One PowerShell helper stays running (about 0.5 s to start, 10-160 ms a reading).
 // Text never leaves it: asked whether the focused control holds some text, it
-// answers yes or no, with the length. Password fields report nothing.
+// answers yes or no, with the length. Password fields report nothing. It also presses a
+// control its last search found, with no pointer (press).
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn: spawnProcess } = require("node:child_process");
@@ -17,7 +18,11 @@ const KNOWN_FOLDERS = [
   "music",
   "videos",
 ];
-const script = () => fs.readFileSync(path.join(__dirname, "uia.ps1"), "utf8");
+// Without its comment lines: they are a fifth of it, and the command line has a limit (below).
+const script = () =>
+  fs
+    .readFileSync(path.join(__dirname, "uia.ps1"), "utf8")
+    .replace(/^[ \t]*(#|\/\/).*\r?\n/gm, "");
 // An encoded command, not -File: inside a packaged app the script sits in app.asar. The
 // script is gzipped inside a small loader: encoded whole it passed Windows' 32,767-character
 // command line (12-16, "spawn ENAMETOOLONG"), and this keeps it off the disk.
@@ -100,7 +105,43 @@ class Uia {
       find: typeof find === "string" ? find.slice(0, 120) : "",
     });
     if (answer.error) throw Error(answer.error);
-    return clean(answer);
+    const state = clean(answer);
+    if (find) {
+      // The helper's own numbers stay here: the kernel gets ids that only the last search of
+      // this helper can turn back.
+      this.refs = new Map();
+      for (const m of state.matches ?? []) {
+        if (!m.ref) continue;
+        const id = require("node:crypto").randomBytes(8).toString("hex");
+        this.refs.set(id, { ref: m.ref, child: this.child });
+        m.ref = id;
+      }
+    }
+    return state;
+  }
+  // Press a control the last search found, through UI Automation: no pointer moves, and nothing
+  // on top can take the click. `on` (true / false) leaves a box that is already that way alone.
+  // Returns whether it pressed. A failure whose `code` is "not_pressed" did nothing; any other
+  // may have pressed (a press that opens a dialog can answer late), so nobody repeats it.
+  async press(id, on) {
+    const refused = (why) =>
+      Object.assign(Error("Not pressed · " + why), { code: "not_pressed" });
+    const hit = typeof id === "string" ? this.refs?.get(id) : undefined;
+    this.refs = new Map();
+    if (!hit || !this.child || hit.child !== this.child)
+      throw refused("That control is from an older search.");
+    const answer = await this.ask({
+      op: "press",
+      ref: hit.ref,
+      on: typeof on === "boolean" ? on : null,
+    });
+    if (answer.ok === true) return answer.ran === true;
+    const why = String(answer.error || "The control did not answer.").slice(
+      0,
+      200,
+    );
+    if (answer.ran === false) throw refused(why);
+    throw Error("It may have been pressed · " + why);
   }
   // The web page in front as text (AIOS read_page): {title, url, process, text, truncated}.
   async page({ maxChars = 12000 } = {}) {
@@ -275,6 +316,7 @@ function clean(a) {
               enabled: c.enabled !== false,
               exact: c.exact === true,
               ...(typeof c.checked === "boolean" ? { checked: c.checked } : {}),
+              ...(Number.isInteger(c.ref) && c.ref > 0 ? { ref: c.ref } : {}),
               x: int(c.x),
               y: int(c.y),
               w: int(c.w),

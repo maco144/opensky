@@ -11,6 +11,9 @@
 // Wire (JSON over the socket):
 //   → auth {token}, register {node_id, capabilities: {desktop: true, desktop_state, runtime: "opensky"}}
 //   ← desktop_state_request {controls?, expect?, find?}               → desktop_state {state} (Windows UI Automation)
+//       (find: matches may carry a ref, for a control that can be pressed without the pointer)
+//   ← desktop_press {ref, on?}                           → desktop_press_result {ok, pressed?, error?, code?}
+//       (only the last find's; code "not_pressed": nothing happened; any other failure may have pressed)
 //   ← desktop_files_request {name, folder?, launchers?}  → desktop_files {files: [{id, name, folder, modified, exact, launcher?}]}
 //   ← desktop_open_file {id}                             → desktop_open_result {ok, error?}
 //   ← desktop_page_request {max_chars}                   → desktop_page {page: {title, url, process, text, truncated}} | {error}
@@ -245,6 +248,28 @@ class Aios {
         reply = { type: "desktop_power_result", ok: false, error: e.message };
       }
       return this.send({ ...reply, request_id: rid });
+    }
+    if (type === "desktop_press") {
+      let reply;
+      try {
+        if (!this.turn || this.paused || typeof this.press !== "function")
+          throw Object.assign(Error("No request is running."), {
+            code: "not_pressed",
+          });
+        const pressed = await this.press(msg.ref, msg.on);
+        reply = { ok: true, pressed };
+      } catch (e) {
+        reply = {
+          ok: false,
+          error: e.message,
+          ...(e.code === "not_pressed" ? { code: e.code } : {}),
+        };
+      }
+      return this.send({
+        type: "desktop_press_result",
+        request_id: rid,
+        ...reply,
+      });
     }
     if (type === "desktop_marks_request") {
       let reply;

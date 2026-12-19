@@ -1,6 +1,7 @@
 # Opensky UI Automation reader: one JSON request per line on stdin, one JSON answer per line.
-# Reads only: the window in front, the focused control, named controls, and the text of the
-# web page in a browser in front. Never a password.
+# Reads the window in front, the focused control, named controls, and the text of the web page
+# in a browser in front. Never a password. Acts in two ways only: bring a window to the front,
+# and press a control its own last search found (Press).
 $ErrorActionPreference = "Stop"
 # UTF-8 both ways: the console's own code page turned every non-Latin character into "?"
 # (12-16: a page in several languages read as "???").
@@ -133,7 +134,55 @@ function Hit($el) {
   } elseif ($type -eq "RadioButton") {
     try { $hit.checked = [bool]$el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } catch {}
   }
+  $how = How $el $type
+  if ($how -and $cc.IsEnabled) {
+    $script:RefId++; $hit.ref = $script:RefId
+    $script:Refs[$script:RefId] = @{ el = $el; how = $how; hwnd = $script:FindIn; name = $cc.Name }
+  }
   $hit
+}
+# How a control is pressed without the pointer, or nothing: then a click at its place has to do.
+# Only where the pattern means what a click means. A list or tree item is left out: its Invoke
+# opens (a double-click, in Explorer), while a click only selects it. A button that opens a menu
+# offers only expand/collapse in Chromium (measured 12-18), and a pressed button only toggle.
+$Uia = "System.Windows.Automation."
+$Patterns = @{ invoke = ([type]($Uia + "InvokePattern"))::Pattern; toggle = ([type]($Uia + "TogglePattern"))::Pattern
+               select = ([type]($Uia + "SelectionItemPattern"))::Pattern; expand = ([type]($Uia + "ExpandCollapsePattern"))::Pattern }
+$Ways = @{ Button = @("toggle", "invoke", "expand"); Hyperlink = @("invoke"); MenuItem = @("invoke", "toggle", "expand")
+           SplitButton = @("invoke"); CheckBox = @("toggle"); RadioButton = @("select"); TabItem = @("select") }
+$Refs = @{}; $RefId = 0; $FindIn = [IntPtr]::Zero
+function How($el, $type) {
+  foreach ($w in $Ways[$type]) { $p = $null; if ($el.TryGetCurrentPattern($Patterns[$w], [ref]$p)) { return $w } }
+}
+# Press a control the last search found. $on ($true / $false, or $null for a plain press): a box
+# that is already that way is left alone. Until `ran`, nothing has happened to the window; an
+# error after it means the press may have taken, and nobody may press again without looking.
+function Press($ref, $on) {
+  $r = $script:Refs[$ref]
+  if (-not $r) { return @{ ok = $false; ran = $false; error = "That control is from an older search." } }
+  if ([OskyWin]::GetForegroundWindow() -ne $r.hwnd) { return @{ ok = $false; ran = $false; error = "A different window is in front now." } }
+  try {
+    $c = $r.el.Current
+    if ($c.Name -ne $r.name) { return @{ ok = $false; ran = $false; error = "The control there changed." } }
+    if (-not $c.IsEnabled) { return @{ ok = $false; ran = $false; error = "The control is greyed out now." } }
+    $p = $r.el.GetCurrentPattern($Patterns[$r.how])
+    if ($null -ne $on) {
+      $is = switch ($r.how) { "toggle" { $p.Current.ToggleState -eq "On" } "select" { $p.Current.IsSelected } default { $null } }
+      if ($null -eq $is) { return @{ ok = $false; ran = $false; error = "That control is not a switch." } }
+      if ($is -eq $on) { return @{ ok = $true; ran = $false } }
+    }
+    $open = $r.how -eq "expand" -and $p.Current.ExpandCollapseState -eq "Expanded"
+  } catch { return @{ ok = $false; ran = $false; error = "The control is gone." } }
+  $script:Refs = @{}   # one press a search
+  try {
+    switch ($r.how) {
+      "invoke" { $p.Invoke() }
+      "toggle" { $p.Toggle() }
+      "select" { $p.Select() }
+      "expand" { if ($open) { $p.Collapse() } else { $p.Expand() } }
+    }
+  } catch { return @{ ok = $false; ran = $true; error = "The control reported an error." } }
+  @{ ok = $true; ran = $true }
 }
 # Set-of-Mark: the interactive controls visible in the window in front, for AIOS to number on
 # the screenshot so its model answers "click 7" instead of guessing pixels. One FindAll with
@@ -171,6 +220,7 @@ function Marks($max) {
 # Controls named $text in the window in front: exact (any case) first; only if none, names
 # that contain it. Only the matches leave, never the rest of the window.
 function Find($h, $text) {
+  $script:Refs = @{}; $script:FindIn = $h
   $root = $AE::FromHandle($h); $hits = New-Object System.Collections.ArrayList
   $cond = New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $text, [System.Windows.Automation.PropertyConditionFlags]::IgnoreCase)
   foreach ($el in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
@@ -302,6 +352,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $screen = if ($s -and [int]$s.width -gt 0 -and [int]$s.height -gt 0) { New-Object System.Drawing.Rectangle([int]$s.x, [int]$s.y, [int]$s.width, [int]$s.height) } else { $Primary }
     if ($req.op -eq "page") { $ans = Page ([int]$req.max) }
     elseif ($req.op -eq "marks") { $ans = Marks ([Math]::Max(1, [Math]::Min(120, [int]$req.max))) }
+    elseif ($req.op -eq "press") { $ans = Press ([int]$req.ref) $req.on }
     elseif ($req.op -eq "folder") { $ans = KnownFolder ([string]$req.name) }
     elseif ($req.op -eq "windows") { $ans = WindowsMatching ([string]$req.name) }
     elseif ($req.op -eq "focus") { $ans = FocusWindow ([int64]$req.hwnd) } else { $ans = Snapshot ([int]$req.controls) ([string]$req.expect) ([string]$req.find) }
