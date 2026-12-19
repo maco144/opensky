@@ -403,6 +403,7 @@ test("press: the last search's own ids only, one press a search, and what failed
         matches: [
           { type: "Button", name: "Send", x: 1, y: 1, w: 9, h: 9, ref: 7 },
           { type: "Text", name: "Send", x: 1, y: 1, w: 9, h: 9 },
+          { type: "Edit", name: "Send", x: 1, y: 1, w: 9, h: 9, field: 8 },
         ],
       };
     }),
@@ -415,10 +416,14 @@ test("press: the last search's own ids only, one press a search, and what failed
   assert.equal(await uia.press(send.ref), true);
   assert.deepEqual(asked.at(-1), { id: 2, op: "press", ref: 7, on: null });
   await assert.rejects(uia.press(send.ref), { code: "not_pressed" });
+  const field = (await find())[2];
+  assert.equal("ref" in field, false, "a plain click still clicks it");
+  assert.equal(await uia.press(field.field), true);
+  assert.equal(asked.at(-1).ref, 8);
   const [old] = await find();
   const [fresh] = await find();
   await assert.rejects(uia.press(old.ref), { code: "not_pressed" });
-  assert.equal(asked.length, 4, "an unknown id never reaches the helper");
+  assert.equal(asked.length, 6, "an unknown id never reaches the helper");
 
   reply = { ok: true, ran: false };
   assert.equal(await uia.press((await find())[0].ref, true), false);
