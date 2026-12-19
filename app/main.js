@@ -104,7 +104,8 @@ async function account(login) {
 }
 ipcMain.handle("account", (_, login) => account(login));
 const shortcuts = new LocalCommands();
-const uia = process.platform === "win32" ? new (require("./uia").Uia)() : null;
+// Reads controls by name. Linux has one once its helper says it can work here (below).
+let uia = process.platform === "win32" ? new (require("./uia").Uia)() : null;
 // "Watch me": a red sign stays on the screen for as long as it records (teach.js).
 let sign = null;
 const recorder =
@@ -171,6 +172,16 @@ function frontDisplay() {
   return screen.getDisplayMatching(screen.screenToDipRect(null, r));
 }
 const physical = (d) => screen.dipToScreenRect(null, d.bounds);
+// The same for the control reader. Hyprland counts in its own units, not in pixels.
+// X11 has no dipToScreenRect: its corners, by the same call that places a click.
+async function measured(d) {
+  if (driver.hypr) return driver.monitor();
+  if (!linux) return physical(d);
+  const { x, y, width, height } = d.bounds;
+  const a = screen.dipToScreenPoint({ x, y }),
+    b = screen.dipToScreenPoint({ x: x + width, y: y + height });
+  return { x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y };
+}
 // A still of one display for AIOS: desktopCapturer's thumbnail at most 1440 on the long side,
 // as the stream's frames are. Null when that display is not among the sources.
 async function displayFrame(d) {
@@ -836,14 +847,23 @@ function connect() {
     ...(uia
       ? {
           // Boxes measured on the display AIOS works on, the same one its clicks go to.
-          state: (query) => {
+          state: async (query) => {
             aiosDisplay = frontDisplay();
-            return uia.snapshot({ ...query, screen: physical(aiosDisplay) });
+            return uia.snapshot({
+              ...query,
+              screen: await measured(aiosDisplay),
+            });
           },
           page: (maxChars) => uia.page({ maxChars }),
-          folder: (name) => uia.folder(name),
           ...(process.platform === "win32"
-            ? { power: (action) => require("./power").power(action) }
+            ? {
+                power: (action) => require("./power").power(action),
+                folder: (name) => uia.folder(name),
+                windows: {
+                  search: (name) => uia.windows({ name }),
+                  focus: (id) => uia.focus(id),
+                },
+              }
             : {}),
           // The same "you have the keyboard" rule as a batch; the pointer is not used, so
           // moving the mouse does not stop it.
@@ -860,16 +880,12 @@ function connect() {
               );
             return uia.press(id, on);
           },
-          marks: (max, types) =>
+          marks: async (max, types) =>
             uia.marks({
               max,
               types,
-              screen: physical(aiosDisplay ?? frontDisplay()),
+              screen: await measured(aiosDisplay ?? frontDisplay()),
             }),
-          windows: {
-            search: (name) => uia.windows({ name }),
-            focus: (id) => uia.focus(id),
-          },
         }
       : {}),
     files,
@@ -1098,6 +1114,13 @@ if (!app.requestSingleInstanceLock() || process.argv.includes("--stop"))
   app.quit();
 else
   app.whenReady().then(() => {
+    if (linux) {
+      const reader = new (require("./atspi").Atspi)();
+      void reader.unavailable().then((why) => {
+        if (why) console.log("Controls are not read here: " + why);
+        else uia = reader;
+      });
+    }
     configPath = path.join(app.getPath("userData"), "preferences.json");
     if (fs.existsSync(configPath)) {
       try {

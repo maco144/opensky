@@ -63,12 +63,11 @@ class Uia {
     this.ready = null;
     this.id = 0;
   }
-  start() {
-    if (this.ready) return this.ready;
+  command() {
     const encoded = Buffer.from(loader(), "utf16le").toString("base64");
-    const child = this.spawn(
-      "powershell.exe",
-      [
+    return {
+      file: "powershell.exe",
+      args: [
         "-NoProfile",
         "-NonInteractive",
         "-ExecutionPolicy",
@@ -76,8 +75,16 @@ class Uia {
         "-EncodedCommand",
         encoded,
       ],
-      { stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
-    );
+    };
+  }
+  start() {
+    if (this.ready) return this.ready;
+    const { file, args, env } = this.command();
+    const child = this.spawn(file, args, {
+      stdio: ["pipe", "pipe", "ignore"],
+      windowsHide: true,
+      ...(env ? { env } : {}),
+    });
     this.child = child;
     this.ready = new Promise((resolve, reject) => {
       this.waiting.push({ resolve, reject, ready: true });
@@ -93,6 +100,7 @@ class Uia {
         w.reject(Error("UI Automation stopped."));
     };
     child.on("exit", gone);
+    child.stdin.on?.("error", () => {}); // gone while being asked: "exit" says so
     child.on("error", gone);
     return this.ready;
   }

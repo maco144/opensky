@@ -73,6 +73,21 @@ Close private windows and open a blank document. Try these commands in the Opens
 
 If you use display scaling, check that the pointer lands where you expect. **Stop if a click is off target.** On Linux, Opensky can detect pointer movement during a task but can’t reliably detect when you start typing.
 
+## 5. Let AIOS read controls by name
+
+Connected to AIOS, Opensky can find a button, field or check box by its name and press it without the pointer. It reads them through AT-SPI, Linux’s accessibility service. It works on X11. On Hyprland it is written to Hyprland’s documented answers but has not been tried on a real one yet. The reader also works under sway, where Opensky can’t click or type yet.
+
+| Distribution | Install |
+| --- | --- |
+| Ubuntu, Debian | `sudo apt install python3-gi at-spi2-core` |
+| Arch, Omarchy | `sudo pacman -S --needed python-gobject at-spi2-core` |
+
+Start Chromium browsers (Brave, Chrome) with `--force-renderer-accessibility`. Without it their window reads as empty. If something is missing, Opensky says which when started from a terminal, and AIOS works from the screenshot instead.
+
+- **What leaves your computer:** the names and places of controls, and the text of a web page when you ask about it. Never a password, and never what a field holds, only whether it holds what was just typed.
+- **Where a control is:** under Wayland an app doesn’t know where its own window is, so Opensky asks the compositor. If the two can’t be matched, it says so rather than guess.
+- **Not on Linux yet:** switching windows by name, saving into a folder by name, and restart or shut down.
+
 ## If something doesn’t work
 
 - **The bar or pointer is misplaced.** The bar uses XWayland for positioning. On Hyprland, Opensky reads the display size and cursor position with `hyprctl` and moves the pointer with the Lua dispatcher. See [Omarchy bindings](https://github.com/basecamp/omarchy/blob/master/config/hypr/bindings.lua) and [Hyprland dispatchers](https://wiki.hypr.land/configuring/core/dispatchers/).
