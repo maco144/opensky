@@ -1,7 +1,7 @@
 const {
   app,
   BrowserWindow,
-  globalShortcut,
+  globalShortcut: electronShortcut,
   dialog,
   Notification,
   ipcMain,
@@ -131,7 +131,14 @@ const recorder =
     : null;
 const files = new (require("./files").Files)();
 const linux = process.platform === "linux";
-const driver = linux ? require("./linux").linux() : require("./native");
+// On Linux, the AIOS desktop's own hands when it started Opensky to be them (hands.js).
+const handsKey = linux && require("./hands").givenKey();
+const driver = handsKey
+  ? new (require("./hands").Hands)(handsKey)
+  : linux
+    ? require("./linux").linux()
+    : require("./native");
+const globalShortcut = driver.keys ?? electronShortcut;
 // Keep overlay bounds and input transparency under XWayland. Hyprland handles
 // actual input and capture, including native Wayland clients.
 if (driver.hypr) app.commandLine.appendSwitch("ozone-platform", "x11");
@@ -175,7 +182,7 @@ const physical = (d) => screen.dipToScreenRect(null, d.bounds);
 // The same for the control reader. Hyprland counts in its own units, not in pixels.
 // X11 has no dipToScreenRect: its corners, by the same call that places a click.
 async function measured(d) {
-  if (driver.hypr) return driver.monitor();
+  if (driver.direct) return driver.monitor();
   if (!linux) return physical(d);
   const { x, y, width, height } = d.bounds;
   const a = screen.dipToScreenPoint({ x, y }),
@@ -258,7 +265,14 @@ function linkWindows() {
   windowLink.start();
 }
 const permissionState = () =>
-  permissions(process.platform, systemPreferences, driver.hypr);
+  driver.hands
+    ? {
+        input: "ready",
+        screen: "test",
+        mic: "test",
+        detail: "The AIOS desktop clicks and types for Opensky.",
+      }
+    : permissions(process.platform, systemPreferences, driver.hypr);
 const updates = new Updates({
   app,
   dialog,
@@ -364,10 +378,8 @@ ipcMain.handle("permissions", async (_, action) => {
   return permissionState();
 });
 ipcMain.handle("testScreen", async () => {
-  if (driver.hypr) {
-    const output = await driver.monitor();
-    if (!(await driver.screenshot(output.name)).length)
-      throw Error("No screen image from grim.");
+  if (driver.direct) {
+    await media("frame");
     return true;
   }
   return false;
@@ -386,11 +398,12 @@ function show() {
   if (!bar.isFocused()) previous = driver.active?.();
   bar.show();
   bar.focus();
+  driver.grab?.().catch(() => {}); // a Wayland window cannot take the keyboard itself
   ui("focus");
 }
 async function release() {
   if (!bar.isFocused()) return;
-  if (driver.hypr) {
+  if (driver.direct) {
     await driver.release();
     return;
   }
@@ -466,7 +479,7 @@ function finish(message) {
 }
 // Only monitor physical input while a model is deciding what to do.
 const cursor = () =>
-  driver.hypr ? driver.cursor() : screen.getCursorScreenPoint();
+  driver.direct ? driver.cursor() : screen.getCursorScreenPoint();
 let monitor;
 function disarm() {
   clearInterval(monitor);
@@ -519,12 +532,15 @@ let requestId = 0;
 const requests = new Map();
 ipcMain.on("result", (_, id, value, error) => requests.get(id)?.(value, error));
 async function media(kind, arg) {
-  if (driver.hypr && kind !== "record") {
+  if (driver.hands && kind === "record")
+    throw Error("Recording does not work on the AIOS desktop yet.");
+  if (driver.direct && kind !== "record") {
     const output = await driver.monitor();
-    let img = nativeImage.createFromBuffer(
-      await driver.screenshot(output.name),
-    );
-    if (img.isEmpty()) throw Error("No screen image from grim.");
+    const shot = await driver.screenshot(output.name);
+    let img = shot.data
+      ? nativeImage.createFromBitmap(shot.data, shot)
+      : nativeImage.createFromBuffer(shot);
+    if (img.isEmpty()) throw Error("No screen image.");
     const { width, height } = img.getSize();
     if (kind === "crop") {
       const x = Math.floor((width * arg.x) / 1000),
@@ -594,14 +610,17 @@ async function openProgram(name) {
   else await shell.openExternal(target);
 }
 // The screen each AIOS screenshot showed, so a click planned on it is refused once another
-// window is in its place (view.js). Windows only: elsewhere screenshots carry no view.
+// window is in its place (view.js). Windows and the AIOS desktop: elsewhere screenshots carry
+// no view.
 const views =
   process.platform === "win32"
     ? new Views(
         () => driver.view(bar.isFocused() ? previous : null),
         driver.hit,
       )
-    : null;
+    : driver.hands
+      ? new Views(() => driver.view())
+      : null;
 const onDisplay = (b, x, y) => ({
   x: b.x + Math.min(b.width - 1, Math.round((x * b.width) / 1000)),
   y: b.y + Math.min(b.height - 1, Math.round((y * b.height) / 1000)),
@@ -612,11 +631,11 @@ async function act(steps, localOnly = false, viewId) {
   const token = epoch;
   const view = viewId && views ? views.named(viewId) : null;
   // The display the screenshot was of: a reading since may have moved aiosDisplay on.
-  const bounds = driver.hypr
+  const bounds = driver.direct
     ? await driver.monitor()
     : (view?.bounds ?? (aiosDisplay ?? primary()).bounds);
   const mode = pointerMode(config.pointerMode);
-  let last = await cursor(),
+  let last = await (localOnly && driver.theirs ? driver.theirs() : cursor()),
     result = "";
   const batch = validate(steps);
   let done = 0;
@@ -649,9 +668,10 @@ async function act(steps, localOnly = false, viewId) {
   };
   if (view) {
     const { points, keys } = aims(batch);
-    const at = points.map((p) =>
-      screen.dipToScreenPoint(p ? onDisplay(bounds, ...p) : last),
-    );
+    const at = points.map((p) => {
+      const on = p ? onDisplay(bounds, ...p) : last;
+      return driver.direct ? on : screen.dipToScreenPoint(on);
+    });
     if (at.length || keys) await views.check(view, at, keys);
   }
   for (const [index, s] of batch.entries()) {
@@ -678,7 +698,11 @@ async function act(steps, localOnly = false, viewId) {
           type: "image/png",
         },
       );
-      await clipboard.write([new ClipboardItem({ "image/png": image })]);
+      const copy = () =>
+        clipboard.write([new ClipboardItem({ "image/png": image })]);
+      await (driver.holdingKeyboard
+        ? driver.holdingKeyboard(copy, () => bar.isFocused())
+        : copy());
       result = "Screenshot copied";
       continue;
     }
@@ -715,7 +739,7 @@ async function act(steps, localOnly = false, viewId) {
           y: Math.round(start.y + ((p.y - start.y) * i) / frames),
         };
         await driver.move(
-          mac || driver.hypr ? last : screen.dipToScreenPoint(last),
+          mac || driver.direct ? last : screen.dipToScreenPoint(last),
         );
         if (frames > 1) await delay(12);
       }
@@ -741,7 +765,7 @@ async function act(steps, localOnly = false, viewId) {
         a === "double_click" ? 2 : 1,
       );
     }
-    if (a === "scroll") await driver.scroll(s.dy);
+    if (a === "scroll") await driver.scroll(s.dy, s.x == null ? null : last);
     if (a === "press") {
       // Otherwise our global stop shortcut intercepts Escape before it
       // reaches the active app (e.g. leaving a text box in Excalidraw).
@@ -856,6 +880,8 @@ function connect() {
         if (aiosDisplay.id !== primary().id)
           return (await displayFrame(aiosDisplay).catch(() => null)) || "";
       }
+      if (mode === "aios" && driver.hands)
+        views.take(await driver.monitor(), await driver.view());
       return media("frame");
     },
     ...(views ? { view: () => views.id } : {}),
@@ -1032,7 +1058,7 @@ ipcMain.handle("voice", async (_, automatic = false) => {
   tip(listeningTip());
   watchEscape();
   status("Listening…");
-  return { capture: !driver.hypr, rate: client.rate || 24000 };
+  return { capture: !driver.direct, rate: client.rate || 24000 };
 });
 // Prepare the local CLI during typing. No microphone, frames or prompt are sent.
 ipcMain.on("warm", () => {
@@ -1140,7 +1166,11 @@ function windowFor(file, options) {
 if (!app.requestSingleInstanceLock() || process.argv.includes("--stop"))
   app.quit();
 else
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
+    // Before any window: the desktop has to know which ones are Opensky's.
+    await driver.ready?.catch((e) =>
+      console.error("AIOS desktop: " + e.message),
+    );
     if (linux) {
       const reader = new (require("./atspi").Atspi)();
       void reader.unavailable().then((why) => {
@@ -1182,6 +1212,8 @@ else
       ...(mac ? { type: "panel" } : {}),
     });
     visibility = new Visibility(bar);
+    // There, pictures and clicks go past the bar: it never has to hide.
+    if (driver.hands) visibility.park = () => false;
     position(94);
     if (process.platform === "win32")
       setInterval(() => {

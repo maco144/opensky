@@ -34,6 +34,8 @@ test("Hyprland dispatch accepts integer coordinates only and keeps text on stdin
     calls.push(args);
     return "ok";
   });
+  assert.equal(driver.direct, true);
+  assert.equal(linux({}).direct, false);
   await driver.move({ x: -42, y: 55 });
   await driver.type("--help $(id)");
   await driver.press("primary+shift+v");

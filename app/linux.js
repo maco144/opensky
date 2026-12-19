@@ -112,6 +112,7 @@ function linux(env = process.env, exec = run) {
   }
   return {
     hypr,
+    direct: hypr, // the pointer and the picture come from here, not from Electron
     launch,
     typing: () => false,
     async release() {

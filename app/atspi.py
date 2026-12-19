@@ -246,6 +246,9 @@ def aios(path):
     except (OSError, ValueError, KeyError):
         raise Fail("The AIOS desktop did not answer.") from None
     w = next((w for w in rows if w["front"] and w["seen"]), None)
+    if w and w["pid"] == os.getppid():
+        # You are typing in Opensky's bar: the window behind it is meant.
+        w = next((w for w in rows if w["pid"] != os.getppid() and w["seen"]), None)
     at = w and w["seen"]
     return w and window(w["id"], w["pid"], w["title"], (at["x"], at["y"], at["width"], at["height"]))
 

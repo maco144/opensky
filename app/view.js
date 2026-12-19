@@ -1,4 +1,4 @@
-// The screen a batch was planned on (Windows, AIOS). AIOS plans a click from a screenshot,
+// The screen a batch was planned on (AIOS, on Windows and on its own desktop). AIOS plans a click from a screenshot,
 // then waits: for its model, and for your yes. Anything can open, close or move meanwhile,
 // and the click would land on whatever is there by then. So each screenshot comes with a
 // view: the windows on screen, front to back, and which one had the focus. Just before a
@@ -75,9 +75,9 @@ class Views {
     this.hit = hit; // (point) => id of the window a click there goes to
     this.last = null;
   }
-  take(bounds) {
+  take(bounds, now = this.read()) {
     const id = "v-" + crypto.randomBytes(6).toString("hex");
-    this.last = { id, bounds, ...this.read() };
+    this.last = { id, bounds, ...now };
     return id;
   }
   get id() {
@@ -95,7 +95,7 @@ class Views {
     let why = "";
     for (let i = 0; i < tries; i++) {
       if (i) await new Promise((r) => setTimeout(r, pause));
-      why = changed(view, this.read(), points, keys, this.hit);
+      why = changed(view, await this.read(), points, keys, this.hit);
       if (!why) return;
     }
     throw new StaleView(why);
