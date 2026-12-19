@@ -404,6 +404,16 @@ test("press: the last search's own ids only, one press a search, and what failed
           { type: "Button", name: "Send", x: 1, y: 1, w: 9, h: 9, ref: 7 },
           { type: "Text", name: "Send", x: 1, y: 1, w: 9, h: 9 },
           { type: "Edit", name: "Send", x: 1, y: 1, w: 9, h: 9, field: 8 },
+          {
+            type: "ComboBox",
+            name: "Send",
+            x: 1,
+            y: 1,
+            w: 9,
+            h: 9,
+            field: 9,
+            edit: 10,
+          },
         ],
       };
     }),
@@ -420,10 +430,14 @@ test("press: the last search's own ids only, one press a search, and what failed
   assert.equal("ref" in field, false, "a plain click still clicks it");
   assert.equal(await uia.press(field.field), true);
   assert.equal(asked.at(-1).ref, 8);
+  const combo = (await find())[3];
+  assert.notEqual(combo.edit, combo.field, "typing in it is not opening it");
+  assert.equal(await uia.press(combo.edit), true);
+  assert.equal(asked.at(-1).ref, 10);
   const [old] = await find();
   const [fresh] = await find();
   await assert.rejects(uia.press(old.ref), { code: "not_pressed" });
-  assert.equal(asked.length, 6, "an unknown id never reaches the helper");
+  assert.equal(asked.length, 8, "an unknown id never reaches the helper");
 
   reply = { ok: true, ran: false };
   assert.equal(await uia.press((await find())[0].ref, true), false);

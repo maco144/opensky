@@ -12,7 +12,8 @@
 //   → auth {token}, register {node_id, capabilities: {desktop: true, desktop_state, runtime: "opensky"}}
 //   ← desktop_state_request {controls?, expect?, find?}               → desktop_state {state} (Windows UI Automation)
 //       (find: matches may carry a ref, for a control that can be pressed without the pointer)
-//       (or a field, pressed the same way: a text box takes the cursor, a drop-down opens, an option is chosen)
+//       (or a field, pressed the same way: a text box takes the cursor, a drop-down opens, an option is chosen;
+//       or an edit, on a drop-down you can type in: its text box takes the cursor)
 //   ← desktop_press {ref, on?}                           → desktop_press_result {ok, pressed?, error?, code?}
 //       (only the last find's; code "not_pressed": nothing happened; any other failure may have pressed)
 //   ← desktop_files_request {name, folder?, launchers?}  → desktop_files {files: [{id, name, folder, modified, exact, launcher?}]}

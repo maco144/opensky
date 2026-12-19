@@ -161,7 +161,27 @@ function Hit($el) {
     if ($FieldTypes -contains $type) { $hit.field = $script:RefId } else { $hit.ref = $script:RefId }
     $script:Refs[$script:RefId] = @{ el = $el; how = $how; hwnd = $script:FindIn; name = $cc.Name }
   }
+  if ($type -eq "ComboBox" -and $cc.IsEnabled) {
+    $box = TypeBox $el
+    if ($box) {
+      $script:RefId++; $hit.edit = $script:RefId
+      $script:Refs[$script:RefId] = @{ el = $box; how = "focus"; hwnd = $script:FindIn; name = $box.Current.Name }
+    }
+  }
   $hit
+}
+# Where a drop-down takes typing, or nothing (measured 12-18): a browser's is itself a text
+# box; WPF, WinForms and some web widgets hold one. A <select>, a button that opens a list and
+# a read-only box are not for typing.
+function TypeBox($el) {
+  try {
+    if ($el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.IsReadOnly) { return $null }
+    $t = $null
+    if ($el.Current.IsKeyboardFocusable -and $el.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$t)) { return $el }
+    $is = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+    $in = $el.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $is)
+    if ($in -and $in.Current.IsKeyboardFocusable -and -not $in.Current.IsPassword) { return $in }
+  } catch {}
 }
 # How a control is pressed without the pointer, or nothing: then a click at its place has to do.
 # Only where the pattern means what a click means. A list or tree item is left out: its Invoke
