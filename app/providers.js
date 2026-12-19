@@ -110,6 +110,8 @@ function saveConfig(config, prefs, storage, env = process.env) {
     preferences: prefs.preferences.slice(0, 3000),
     onboarded: true,
     autoListen: !!prefs.autoListen,
+    // Absent (an older page, another connection): as it was.
+    aiosWindows: !!(prefs.aiosWindows ?? config.aiosWindows),
   };
   if (slots[id]) {
     const slot = slots[id];

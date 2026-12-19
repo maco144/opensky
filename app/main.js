@@ -112,6 +112,9 @@ const driver = linux ? require("./linux").linux() : require("./native");
 // actual input and capture, including native Wayland clients.
 if (driver.hypr) app.commandLine.appendSwitch("ozone-platform", "x11");
 const mac = process.platform === "darwin";
+// The standing link that lets AIOS see and arrange this computer's windows (surfaces.js).
+let windowLink = null,
+  windowNote = "";
 let bar,
   overlay,
   tray,
@@ -164,6 +167,39 @@ async function displayFrame(d) {
   );
 }
 const apiKey = () => readKey(provider(), config, safeStorage);
+const tip = (text) =>
+  tray?.setToolTip(windowNote ? text + "\n" + windowNote : text);
+// On only when you ticked it, on Windows, with AIOS as the connection.
+function linkWindows() {
+  windowLink?.stop();
+  windowLink = null;
+  if (process.platform !== "win32" || !config.aiosWindows) return;
+  const token = provider() === "aios" && apiKey();
+  if (!token) return;
+  const { Surfaces } = require("./surfaces");
+  const { Arrange } = require("./arrange");
+  windowLink = new Surfaces({
+    token,
+    arrange: new Arrange(),
+    held: () => driver.holding(),
+    displays: () => {
+      const first = primary().id;
+      return screen
+        .getAllDisplays()
+        .sort((a, b) => (b.id === first) - (a.id === first))
+        .map((d, i) => ({
+          id: i + 1,
+          primary: d.id === first,
+          ...screen.dipToScreenRect(null, d.workArea),
+        }));
+    },
+    state: (text) => {
+      windowNote = text;
+      tip(voice ? listeningTip() : "Opensky");
+    },
+  });
+  windowLink.start();
+}
 const permissionState = () =>
   permissions(process.platform, systemPreferences, driver.hypr);
 const updates = new Updates({
@@ -174,7 +210,7 @@ const updates = new Updates({
   busy: () => busy || voice,
   beforeRestart: () => stop(),
   progress: (text) => {
-    tray?.setToolTip(text || (voice ? listeningTip() : "Opensky"));
+    tip(text || (voice ? listeningTip() : "Opensky"));
     ui("updateProgress", text);
   },
 });
@@ -211,6 +247,7 @@ function settings() {
     speed: config.speed || "",
     shortcut,
     autoListen: !!config.autoListen,
+    aiosWindows: !!config.aiosWindows,
     onboarded: !!config.onboarded,
     platform: process.platform,
     hypr: !!driver.hypr,
@@ -339,7 +376,7 @@ function stop(message = "") {
   live = null;
   voice = busy = false;
   visibility?.restore();
-  tray?.setToolTip("Opensky");
+  tip("Opensky");
   globalShortcut.unregister("Escape");
   ui("reset");
   status(message);
@@ -351,7 +388,7 @@ function listeningTip() {
 }
 function finish(message) {
   visibility?.restore();
-  tray?.setToolTip(voice ? listeningTip() : "Opensky");
+  tip(voice ? listeningTip() : "Opensky");
   disarm();
   busy = false;
   status(message);
@@ -706,7 +743,7 @@ function connect() {
   let settled;
   function prepare() {
     if (visibility.park()) {
-      tray.setToolTip(voice ? listeningTip() : "Opensky · Working");
+      tip(voice ? listeningTip() : "Opensky · Working");
       settled = delay(55);
     }
   }
@@ -859,6 +896,7 @@ ipcMain.handle("save", (_, prefs) => {
   fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
   config = next;
   stop();
+  linkWindows();
   return settings();
 });
 ipcMain.on("resize", (_, h) => {
@@ -924,7 +962,7 @@ ipcMain.handle("voice", async (_, automatic = false) => {
   if (requested !== epoch) return;
   voice = true;
   ui("busy", false);
-  tray.setToolTip(listeningTip());
+  tip(listeningTip());
   watchEscape();
   status("Listening…");
   return { capture: !driver.hypr, rate: client.rate || 24000 };
@@ -1077,7 +1115,8 @@ else
         .createFromPath(path.join(__dirname, "../assets/tray.png"))
         .resize({ width: 18, height: 18 }),
     );
-    tray.setToolTip("Opensky");
+    tip("Opensky");
+    linkWindows();
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: "Show Opensky", click: show },
@@ -1109,6 +1148,7 @@ else
     });
   });
 app.on("will-quit", () => {
+  windowLink?.stop();
   uia?.close();
   live?.close();
   auth?.close();

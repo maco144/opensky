@@ -198,6 +198,8 @@ function windows() {
         : null;
     },
     typing: () => windowsTyping(held),
+    // A key or a mouse button is down (1, 2, 4: left, right, middle).
+    holding: () => [1, 2, 4].some((vk) => held(vk) < 0) || windowsTyping(held),
     move: (p) => {
       if (!move(p.x, p.y)) throw Error("Windows could not move the pointer.");
     },

@@ -26,9 +26,20 @@ Desktop turns are for the kernel operator's account for now, because they run on
 - On Windows, when you name a button, link or check box ("click Save", "tick remember me"), Opensky presses it through UI Automation where the app allows it: your mouse pointer stays where it is. It does not press while you are typing or if another window came to the front. Filling a field (also a drop-down you can type in) and choosing from a drop-down work the same way; the text itself is still typed with the keyboard. "Click" on a list item or a text box still uses the pointer. This works in older Windows apps too.
 - Each batch is checked twice: by the kernel before it is sent, and by Opensky before it runs. A batch can't do more than eight steps.
 
+## Let AIOS see and arrange your windows
+
+On Windows, **Settings → Options → Let AIOS see and arrange my windows** (off until you tick it) puts your open windows in the same list as the windows on your AIOS desktop. Then "put Notepad beside Brave and hide the rest" works from the bar, from AIOS chat, or from an agent, and "undo" puts them back.
+
+- It is a second connection, open as long as Opensky runs. It can list, move, hide and raise windows, and nothing else: it cannot click, type, read what is in a window or see your screen.
+- Moves do not ask first. Each one is recorded in AIOS with who made it, and can be undone. A window you moved since is left where you put it.
+- It never takes the keyboard from the window you are working in, and it waits while a key or mouse button is down. If you keep working, nothing moves.
+- Windows running as administrator can't be moved, and some apps hold a smallest size.
+
 ## What leaves your computer
 
 Your typed request or transcript, screenshots of your primary display while a turn runs (one when you ask, then one after each batch), and the results of each batch go to your AIOS server. Your AIOS server sends the request and screenshots to the model it uses (OpenRouter). Your kernel records each batch's tool name, status and an argument hash in its audit log, not the screenshots.
+
+With **Let AIOS see and arrange my windows** on, each open window's app, title, position and whether it is in front also go to your AIOS server whenever they change. The server uses titles to find the window you name; its models are sent the app and position only. Titles of private browser windows are left out when the browser marks them in the title.
 
 ## How it works
 
