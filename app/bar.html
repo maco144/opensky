@@ -226,6 +226,20 @@
             placeholder="How should Opensky work with you?"
             rows="3"
           ></textarea>
+          <div id="aiosWindowsRow" hidden>
+            <label class="row"
+              >Let AIOS see and arrange my windows
+              <input
+                type="checkbox"
+                id="aiosWindows"
+                aria-describedby="aiosWindowsHint"
+            /></label>
+            <p id="aiosWindowsHint">
+              While Opensky runs, your AIOS server gets each open window’s app,
+              title and position, and can move, hide or raise windows without
+              asking. Its models see apps and positions, not titles.
+            </p>
+          </div>
           <label class="row"
             >Slower mouse movement <input type="checkbox" id="slow"
           /></label>

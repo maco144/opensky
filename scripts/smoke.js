@@ -344,7 +344,9 @@ app
       offset = 17;
       items = null;
       await send("screenshot");
-      await check('$("answer").textContent==="Paused · You took control"');
+      await check(
+        '$("answer").textContent==="Paused · You took control (you moved the pointer)"',
+      );
       assert.equal(items, null);
       console.log(
         "Controller drift accepted and deliberate takeover stopped input",

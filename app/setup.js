@@ -223,6 +223,7 @@ async function loadProvider(login = false, detect = false, refresh = false) {
     $("key").value = "";
   }
   warning();
+  $("aiosWindowsRow").hidden = id !== "aios" || prefs.platform !== "win32";
   $("api").hidden = !cred;
   $("plan").hidden = id !== "chatgpt";
   $("localPanel").hidden =
@@ -531,6 +532,7 @@ async function openSettings(saved, reconnect = false) {
   $("preferences").value = prefs.preferences;
   $("slow").checked = prefs.slow;
   $("autoListen").checked = prefs.autoListen;
+  $("aiosWindows").checked = prefs.aiosWindows;
   tabs("Connection");
   sky.send("resize", document.querySelector("main").offsetHeight + 32);
   await loadProvider(false, first || reconnect);
@@ -575,6 +577,7 @@ async function save(listen) {
       preferences: $("preferences").value,
       slow: $("slow").checked,
       autoListen: canSpeak() && $("autoListen").checked && (!first || start),
+      ...(id === "aios" ? { aiosWindows: $("aiosWindows").checked } : {}),
     });
     applyLanguage(prefs);
     closeSettings();
