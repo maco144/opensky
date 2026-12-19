@@ -1059,8 +1059,7 @@ else
     if (process.platform === "win32")
       setInterval(() => {
         // It can tick once more while the app closes, and an error then holds the app open.
-        if (!bar.isDestroyed() && !bar.isFocused())
-          previous = driver.active();
+        if (!bar.isDestroyed() && !bar.isFocused()) previous = driver.active();
       }, 200).unref();
     const toggle = () => {
       if (bar.isFocused()) {
