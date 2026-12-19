@@ -121,12 +121,19 @@ class Uia {
       if (w) w.resolve(msg);
     }
   }
-  async snapshot({ controls = 0, expect = "", find = "", screen } = {}) {
+  async snapshot({
+    controls = 0,
+    expect = "",
+    find = "",
+    dialogs = false,
+    screen,
+  } = {}) {
     const answer = await this.ask({
       ...area(screen),
       controls: Math.max(0, Math.min(60, controls | 0)),
       expect: typeof expect === "string" ? expect.slice(0, 5000) : "",
       find: typeof find === "string" ? find.slice(0, 120) : "",
+      ...(dialogs === true ? { dialogs: true } : {}),
     });
     if (answer.error) throw Error(answer.error);
     const state = clean(answer);
@@ -367,6 +374,14 @@ function clean(a) {
                   (v) => v !== null && v >= 0 && v <= 1000,
                 ),
             ),
+        }
+      : {}),
+    ...(Array.isArray(a.dialogs)
+      ? {
+          dialogs: a.dialogs.slice(0, 5).map((d) => ({
+            name: str(d?.name, 80),
+            covers: d?.covers === true,
+          })),
         }
       : {}),
     controls: (Array.isArray(a.controls) ? a.controls : [])

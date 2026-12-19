@@ -10,7 +10,7 @@
 //
 // Wire (JSON over the socket):
 //   → auth {token}, register {node_id, capabilities: {desktop: true, desktop_state, runtime: "opensky"}}
-//   ← desktop_state_request {controls?, expect?, find?}               → desktop_state {state} (UI Automation on Windows, AT-SPI on Linux)
+//   ← desktop_state_request {controls?, expect?, find?, dialogs?}             → desktop_state {state} (UI Automation on Windows, AT-SPI on Linux)
 //       (find: matches may carry a ref, for a control that can be pressed without the pointer)
 //       (or a field, pressed the same way: a text box takes the cursor, a drop-down opens, an option is chosen;
 //       or an edit, on a drop-down you can type in: its text box takes the cursor)
@@ -199,6 +199,7 @@ class Aios {
           controls: msg.controls,
           expect: msg.expect,
           find: msg.find,
+          dialogs: msg.dialogs,
         });
       } catch {}
       return this.send({ type: "desktop_state", request_id: rid, state });
