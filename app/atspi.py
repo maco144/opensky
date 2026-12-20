@@ -422,6 +422,12 @@ def focused(top, expect):
     if not found:
         return None
     n = found[-1]
+    docs = [d.ref for d in found if d.role == 95]
+    if docs:
+        # A page keeps its focus while the browser's own address bar has the cursor (Chrome 156,
+        # measured 12-19); once the cursor is back in the page, the bar's is gone.
+        paged = {r for d in docs for r in [d, *select(d, [], (FOCUSED,), 20)]}
+        n = next((f for f in found if f.type in ("Edit", "ComboBox") and f.ref not in paged), n)
     secret = n.role == PASSWORD
     out = {"type": n.type or "Pane", "name": "" if secret else n.name, "password": secret}
     if not secret:

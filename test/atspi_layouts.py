@@ -194,6 +194,19 @@ class Layouts(unittest.TestCase):
         self.assertEqual((focused["length"], focused["contains"]), (11, True))
         self.assertNotIn("secret", json.dumps(focused))
 
+    def test_the_address_bar_has_the_cursor_though_the_page_keeps_its_focus(self):
+        held = LIVE + (A.FOCUSED, A.FOCUSABLE)
+
+        def typed_into(bar):
+            top, button = brave(1, El(ENTRY, "Name", (116, 313, 100, 22), states=held, text="in the page"))
+            button.up.states.add(A.FOCUSED)
+            tools = button.up.up.up
+            tools.kids.insert(0, El(ENTRY, "Address", (281, 82, 457, 24), states=bar, text="https://a.example/x"))
+            tools.kids[0].up = tools
+            return use(top, (170, 90, 968, 758))(expect="a.example")["focused"]
+        self.assertEqual([typed_into(held)[k] for k in ("name", "contains")], ["Address", True])
+        self.assertEqual([typed_into(LIVE)[k] for k in ("name", "contains")], ["Name", False])
+
     def test_a_control_without_text_says_nothing_about_text(self):
         size = El(COMBO, "Size", (116, 313, 100, 22), states=LIVE + (A.FOCUSED, A.FOCUSABLE))
         focused = use(brave(1, size)[0], (170, 90, 968, 758))(expect="Large")["focused"]
