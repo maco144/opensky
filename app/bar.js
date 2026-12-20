@@ -12,6 +12,11 @@ function applyLanguage(settings) {
       : defaultPrompt;
   refresh();
 }
+// Its window is larger than it ever gets: it stands at the bottom (main.js, position).
+document.body.classList.toggle(
+  "roomy",
+  new URLSearchParams(location.search).has("roomy"),
+);
 let voice = false,
   busy = false,
   stream,
