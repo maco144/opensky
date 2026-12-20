@@ -25,7 +25,7 @@ SCREEN, WINDOW = 0, 1
 # AT-SPI states (bit numbers)
 ACTIVE, CHECKED, EDITABLE, ENABLED, EXPANDED = 1, 4, 7, 8, 10
 FOCUSABLE, FOCUSED, PRESSED, SELECTABLE = 11, 12, 20, 22
-SENSITIVE, SHOWING, INDETERMINATE, CHECKABLE, READ_ONLY = 24, 25, 32, 41, 43
+SENSITIVE, SHOWING, VISIBLE, INDETERMINATE, CHECKABLE, READ_ONLY = 24, 25, 30, 32, 41, 43
 
 # AT-SPI roles, under the names the Windows reader uses: AIOS knows one set.
 PASSWORD = 40
@@ -303,7 +303,7 @@ class Place:
 
     def __init__(self, w, top, screen):
         self.screen, self.scale, self.dx, self.dy = screen, 1, 0, 0
-        self.top, self.paged = top, None
+        self.top, self.paged, self.w, self.views = top, None, w, None
         if w["box"] is None:    # X11: places on the screen are real, but for the unit
             self.coords = SCREEN
             if top.box and top.box[2] > 0 and abs(w["width"] / top.box[2] - 1) > 0.02:
@@ -367,6 +367,26 @@ class Place:
         role = bus.one(tuple(up[0]), ACC, "GetRole") if up else None
         return not role or role[0] in (33, 41, 11) or (n.role == 32 and opened is not None)
 
+    def shown(self, r, ref):
+        """Whether a click in the middle of it would reach it: inside its page's view, or its window.
+        A page reports what is half scrolled away as showing, with a middle below the window; on
+        12-20 a click there went to the bare desktop, and no window was in front after it."""
+        if not on_screen(r):
+            return False
+        if self.views is None:
+            self.views = {}
+            for d in nodes(select(self.top.ref, [95]), self.coords):
+                box = self.norm(d.box, d.ref)
+                if box and d.ref not in self.views:   # a frame's controls: the outer page's view
+                    self.views.update((e, box) for e in [d.ref, *select(d.ref, list(TYPES), (), 20000)] if e not in self.views)
+        area, s = self.views.get(ref), self.screen
+        if not area and self.w["box"]:
+            x, y, width, height = self.w["box"]
+            area = {"x": (x - s["x"]) * 1000 / s["width"], "y": (y - s["y"]) * 1000 / s["height"],
+                    "w": width * 1000 / s["width"], "h": height * 1000 / s["height"]}
+        cx, cy = r["x"] + r["w"] / 2, r["y"] + r["h"] / 2
+        return not area or (area["x"] <= cx <= area["x"] + area["w"] and area["y"] <= cy <= area["y"] + area["h"])
+
     def norm(self, box, ref):
         """``ref``: the element, or one in the same page."""
         if not box or box[2] <= 0 or box[3] <= 0:
@@ -388,6 +408,12 @@ def look(screen):
     w = front()
     top = reporting(w)
     return w, top, (Place(w, top, screen) if top and screen else None)
+
+
+def spoken(name):
+    """A control's name without the icon-font signs sites put in it ("\ue93b \ue923 Hours of
+    Operation", 12-20): nobody sees or asks for those."""
+    return " ".join("".join(c for c in name if not "\ue000" <= c <= "\uf8ff").split())
 
 
 def on_screen(r):
@@ -470,12 +496,14 @@ def snapshot(req):
         if most > 0:
             for n in nodes(select(top.ref, list(TYPES), limit=400), place.coords):
                 r = place.norm(n.box, n.ref)
-                if n.name and n.role != PASSWORD and on_screen(r) and not place.adrift(n):
+                if n.name and n.role != PASSWORD and place.shown(r, n.ref) and not place.adrift(n):
                     out["controls"].append({"type": n.type, "name": n.name[:80], **r})
                     if len(out["controls"]) >= most:
                         break
         if name:
             out["matches"] = find(w, top, place, name)
+            if not out["matches"] and bring(top, place, name):
+                out["matches"] = find(w, top, Place(w, top, req["screen"]), name)
     return out
 
 
@@ -490,7 +518,7 @@ def drawn(n, place):
     it to a pixel, and draw their own on its label."""
     def seen(m):
         r = place.norm(m.box, n.ref) if m.has(SHOWING) else None
-        return r if on_screen(r) and r["h"] <= 250 else None
+        return r if place.shown(r, n.ref) and r["h"] <= 250 else None
 
     got = bus.one(n.ref, ACC, "GetRelationSet")
     labels = [tuple(t) for kind, targets in (got[0] if got else []) if kind == 2 for t in targets]   # LABELLED_BY
@@ -516,7 +544,7 @@ def drawn(n, place):
     if not g[1] <= n.box[1] + n.box[3] / 2 <= g[1] + g[3]:
         return None
     r = place.norm((g[0], n.box[1], g[2], max(1, n.box[3])), n.ref)
-    return r if on_screen(r) else None
+    return r if place.shown(r, n.ref) else None
 
 
 def way(n):
@@ -557,10 +585,10 @@ def hit(w, n, place):
         how = way(n)
         nowhere = True
         r = {"x": 0, "y": 0, "w": 1, "h": 1} if how and n.enabled else None
-    if not on_screen(r):
+    if not (on_screen(r) if nowhere else place.shown(r, n.ref)):
         return None
     kind = "ListItem" if opened and n.role == 35 else n.type    # a browser's <option>
-    out = {"type": kind, "name": n.name[:80], "enabled": n.enabled, **r}
+    out = {"type": kind, "name": spoken(n.name)[:80], "enabled": n.enabled, **r}
     if n.type in BOXES or (n.type == "Button" and (n.has(CHECKABLE) or n.role == 62)):
         if not n.has(INDETERMINATE):
             out["checked"] = n.has(CHECKED) or n.has(PRESSED)
@@ -577,6 +605,30 @@ def hit(w, n, place):
     return out
 
 
+def bring(top, place, name):
+    """Scroll the one control of exactly this name that is in a page but out of view into view.
+    Two of that name: not our choice, nothing moves."""
+    low = spoken(name).casefold()
+    if not low:
+        return False
+    for d in select(top.ref, [95], (SHOWING,), 1):
+        same = [n for n in nodes(select(d, roles_of(MARKS), (VISIBLE,)), place.coords)
+                if n.role != PASSWORD and n.enabled and n.box and n.box[2] > 1 and n.box[3] > 1
+                and spoken(n.name).casefold() == low]
+        view = nodes([d], place.coords)
+        if len(same) != 1 or not view or not view[0].box:
+            return False
+        # To the middle: at the edges sites keep a menu or a cookie banner over the page.
+        middle = view[0].box[1] + view[0].box[3] // 2
+        moved = bus.one(same[0].ref, COMP, "ScrollToPoint", GLib.Variant("(uii)", (place.coords, same[0].box[0], middle)))
+        if not moved or not moved[0]:
+            moved = bus.one(same[0].ref, COMP, "ScrollTo", GLib.Variant("(u)", (6,)))   # ANYWHERE
+        if moved and moved[0]:
+            time.sleep(0.3)
+            return True
+    return False
+
+
 def find(w, top, place, name):
     """Controls named ``name`` in the window in front: exact (any case) first; only if none,
     names that contain it. Only the matches leave, never the rest of the window."""
@@ -589,10 +641,12 @@ def find(w, top, place, name):
         also += select(opened, roles_of(("ListItem", "MenuItem")), ())
     had = set(wanted)
     every = nodes(wanted + [r for r in dict.fromkeys(also) if r not in had], place.coords)
-    low, out = name.casefold(), []
+    low, out = spoken(name).casefold(), []
+    if not low:
+        return out
     for exact in (True, False):
         for n in every:
-            mine = " ".join(n.name.split()).casefold()
+            mine = spoken(n.name).casefold()
             if (mine == low) if exact else (low in mine):
                 h = hit(w, n, place)
                 if h:
@@ -613,10 +667,10 @@ def marks(req):
     want, most, out = only or MARKS, max(1, min(300, int(req.get("max") or 80))), []
     for n in nodes(select(top.ref, roles_of(want)), place.coords):
         r = place.norm(n.box, n.ref)
-        if n.type not in want or not n.enabled or not on_screen(r) or r["w"] < 4 or r["h"] < 4 or place.adrift(n):
+        if n.type not in want or not n.enabled or not place.shown(r, n.ref) or r["w"] < 4 or r["h"] < 4 or place.adrift(n):
             continue
         secret = n.role == PASSWORD
-        out.append({"type": n.type, "name": "" if secret else n.name[:60], "password": secret, **r})
+        out.append({"type": n.type, "name": "" if secret else spoken(n.name)[:60], "password": secret, **r})
         if len(out) >= most:
             return {"marks": out}
     boxes = [t for t in BOXES if t in only]

@@ -83,6 +83,10 @@ class Bus:
         if method == "DoAction":
             e.done.append(args[0])
             return (True,)
+        if method == "ScrollToPoint":
+            e.box = (args[1], args[2], *e.box[2:])
+            e.states.add(A.SHOWING)
+            return (True,)
         if method == "GrabFocus":
             e.states.add(A.FOCUSED)
             return (True,)
@@ -142,6 +146,32 @@ class Layouts(unittest.TestCase):
         ask = use(brave()[0], (170, 90, 968, 758))
         self.near(ask("Save it")["matches"][0], 170 + 40 + 28, 90 + 303 + 11)
         self.near(ask("reload")["matches"][0], 170 + 66 + 14, 90 + 46 + 14)
+
+    def test_what_is_scrolled_away_below_the_window_is_not_offered(self):
+        # 12-20: such a button was clicked on the bare desktop under the window.
+        low = El(BUTTON, "Hours", (40, 730, 600, 120), acts=("press",))      # its middle: 790 of 768
+        half = El(BUTTON, "Map", (40, 700, 600, 120), acts=("press",))       # its middle: 760
+        top, _b = brave(1, low, half)
+        use(top, (170, 90, 968, 758))
+        names = [m["name"] for m in A.marks({"screen": SCREEN})["marks"]]
+        self.assertEqual(sorted(names), ["Map", "Reload", "Save it"])
+        under = El(BUTTON, "Under the bar", (40, 100, 600, 60), acts=("press",))   # behind the tabs: middle 130 of 147
+        use(brave(1, under)[0], (170, 90, 968, 758))
+        self.assertNotIn("Under the bar", [m["name"] for m in A.marks({"screen": SCREEN})["marks"]])
+
+    def test_a_named_control_further_down_the_page_is_brought_into_view(self):
+        away = {A.VISIBLE, A.ENABLED, A.SENSITIVE}
+        far = lambda: El(BUTTON, "\ue93b \ue923 Hours of Operation", (40, 2400, 600, 60), acts=("press",), states=away)
+        b = far()
+        ask = use(brave(1, b)[0], (170, 90, 968, 758))
+        m = ask("hours of operation")["matches"][0]
+        self.assertEqual((m["name"], m["exact"]), ("Hours of Operation", True))
+        self.assertEqual(A.press({"ref": m["ref"]}), {"ok": True, "ran": True})
+        b, c = far(), far()
+        ask = use(brave(1, b, c)[0], (170, 90, 968, 758))
+        self.assertEqual((ask("Hours of Operation")["matches"], b.box[1], c.box[1]), ([], 2400, 2400))
+        self.assertEqual(ask("Hours")["matches"], [])       # only its whole name moves the page
+        self.assertEqual(ask("\ue93b")["matches"], [])      # a sign alone is no name
 
     def test_scaled_display_the_page_has_its_own_unit(self):
         for k in (1.5, 2):
