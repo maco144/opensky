@@ -48,6 +48,36 @@ function inBrowser(pid, url, proc = "/proc") {
   }
 }
 
+// One to start when none is open. Its own profile: a copy already running on the usual one may be
+// on another desktop, and would open the address there.
+const BROWSERS = [
+  "google-chrome",
+  "google-chrome-stable",
+  "brave-browser",
+  "brave",
+  "chromium",
+  "chromium-browser",
+  "microsoft-edge",
+];
+function newBrowser(url, profile, dirs = process.env.PATH) {
+  for (const name of BROWSERS)
+    for (const dir of (dirs || "").split(":")) {
+      // WSL puts the Windows folders on the path too.
+      if (!dir.startsWith("/") || dir.startsWith("/mnt/")) continue;
+      const file = dir + "/" + name;
+      if (!fs.existsSync(file)) continue;
+      const args = [
+        "--ozone-platform=wayland",
+        "--force-renderer-accessibility",
+        "--no-first-run",
+        "--user-data-dir=" + profile,
+        url,
+      ];
+      return { file, args };
+    }
+  return null;
+}
+
 // "Control+Space", as Electron writes it.
 const combo = (name) => chord(name.replace(/control/i, "ctrl"));
 
@@ -218,8 +248,20 @@ class Hands {
     }
   }
   // A new tab in the browser open on this desktop, in front. The default browser may be on another
-  // one: on WSL it is often the Windows one. False when none is open here.
-  async openUrl(url, run = spawn, how = inBrowser) {
+  // one: on WSL it is often the Windows one. With none open here, one is started, on `profile`.
+  async openUrl(
+    url,
+    profile,
+    { run = spawn, how = inBrowser, fresh = newBrowser } = {},
+  ) {
+    const start = (open) => {
+      const child = run(open.file, open.args, {
+        detached: true,
+        stdio: "ignore",
+      });
+      child.on("error", () => {}); // the kernel looks whether the page came up
+      child.unref();
+    };
     for (const w of this.table?.windows ?? []) {
       const open = how(w.pid, url);
       if (!open) continue;
@@ -227,15 +269,14 @@ class Hands {
       const mode = w.mode === "hidden" ? "floating" : w.mode;
       const front = { op: "arrange", id: w.id, mode, front: true };
       this.socket.write(JSON.stringify(front) + "\n");
-      const child = run(open.file, open.args, {
-        detached: true,
-        stdio: "ignore",
-      });
-      child.on("error", () => {}); // the kernel looks whether the page came up
-      child.unref();
-      return true;
+      return start(open);
     }
-    return false;
+    const open = fresh(url, profile);
+    if (!open)
+      throw Error(
+        "No browser to open it in: install Chrome, Brave or Chromium.",
+      );
+    start(open);
   }
   move({ x, y }) {
     return this.ask({ op: "move", x, y });
@@ -258,4 +299,4 @@ class Hands {
     await this.ask({ op: "type", text }, TYPE_MS);
   }
 }
-module.exports = { Hands, givenKey, inBrowser };
+module.exports = { Hands, givenKey, inBrowser, newBrowser };
