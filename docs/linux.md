@@ -100,6 +100,7 @@ Opensky can then click, type and take screenshots there, with nothing else to in
 
 - **You come first.** Nothing is clicked or typed while you hold a key or a mouse button, and typing stops before a key of yours reaches the app.
 - **The screen is checked.** If a window or a menu is in the way that was not there when AIOS looked, it does not click. It looks again.
+- **Links stay there.** They open in the browser open on that desktop. With none open, Opensky starts Chrome, Brave or Chromium there, on a profile of its own, so you may have to sign in to sites once.
 - **Not there yet:** `record`, and anything listed above as not on Linux.
 
 **Arranging windows.** While an AIOS desktop runs, the AIOS connection in Settings has **Let AIOS see and arrange my windows**, off until you tick it. AIOS then gets each window’s app, title and place in that desktop, and can move, hide or raise it. It never sees the windows of the desktop around it, and never moves the keyboard away from the window you are typing in.

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
-const { Hands, givenKey, inBrowser } = require("../app/hands");
+const { Hands, givenKey, inBrowser, newBrowser } = require("../app/hands");
 const { Views } = require("../app/view");
 
 const table = (held = false) => ({
@@ -261,12 +261,20 @@ test("an address opens in the browser on this desktop, on its own profile", asyn
   const d = await desktop(t);
   const ran = [];
   const run = (...a) => (ran.push(a), { on() {}, unref() {} });
-  assert.equal(await d.hands.openUrl(url, run, how), false);
+  // None open here: one is started, never the default browser, which may be outside.
+  const fresh = (u, profile) => newBrowser(u, profile, `/mnt/c/x:${proc}`);
+  const to = { run, how, fresh };
+  await assert.rejects(d.hands.openUrl(url, "/prof", to), /No browser/);
+  fs.writeFileSync(path.join(proc, "chromium"), "");
+  await d.hands.openUrl(url, "/prof", to);
+  const [file, args] = ran.pop();
+  assert.equal(file, path.join(proc, "chromium"));
+  assert.ok(args.includes("--user-data-dir=/prof") && args.at(-1) === url);
   d.hands.table.windows = [
     { id: 7, pid: 4, mode: "floating" },
     { id: 8, pid: 2, mode: "hidden" },
   ];
-  assert.equal(await d.hands.openUrl(url, run, how), true);
+  await d.hands.openUrl(url, "/prof", to);
   await until(() => d.asked.at(-1).op === "arrange");
   assert.deepEqual(d.asked.at(-1), {
     op: "arrange",

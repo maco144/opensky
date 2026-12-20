@@ -586,12 +586,19 @@ function mark(s) {
     overlay.webContents.send("clear");
   }, 7000);
 }
+// A new tab of the default browser; on the AIOS desktop, always one there.
+const openAddress = (url) =>
+  driver.openUrl
+    ? driver.openUrl(url, path.join(app.getPath("userData"), "browser"))
+    : shell.openExternal(url);
 async function openProgram(name) {
   if (folders.includes(name)) {
     const error = await shell.openPath(app.getPath(name));
     if (error) throw Error("Could not open the " + name + " folder.");
     return;
   }
+  if (name === "browser" && driver.openUrl)
+    return openAddress("https://www.google.com");
   if (linux) return driver.launch(name);
   const target = programs[name][mac ? 0 : 1];
   if (mac) await promisify(execFile)("/usr/bin/open", ["-a", target]);
@@ -945,9 +952,7 @@ function connect() {
     ...(recorder ? { teach: recorder } : {}),
     // Opens it in its usual app; "" on success, else why not.
     openPath: (file) => shell.openPath(file),
-    // A new tab of the default browser, or of the one open on the AIOS desktop.
-    openUrl: async (url) =>
-      (await driver.openUrl?.(url)) || shell.openExternal(url),
+    openUrl: openAddress,
     // After a typed yes: hand focus back and let the keys come up before acting.
     settle: async () => {
       await release();
