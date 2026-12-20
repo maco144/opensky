@@ -311,6 +311,11 @@ function cleanPage(p, max) {
     process: str(p.process, 40),
     text,
     truncated: p.truncated === true,
+    // Sections that are shut, by name (Linux): their words are not in the text.
+    folded: (Array.isArray(p.folded) ? p.folded : [])
+      .filter((n) => typeof n === "string" && n.trim())
+      .slice(0, 40)
+      .map((n) => str(n, 120)),
   };
 }
 // Only the fields the kernel uses, typed and capped.

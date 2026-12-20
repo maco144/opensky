@@ -173,6 +173,15 @@ class Layouts(unittest.TestCase):
         self.assertEqual(ask("Hours")["matches"], [])       # only its whole name moves the page
         self.assertEqual(ask("\ue93b")["matches"], [])      # a sign alone is no name
 
+    def test_a_pages_shut_sections_are_named(self):
+        away = {A.VISIBLE, A.ENABLED, A.SENSITIVE, A.EXPANDABLE}
+        fold = lambda name, *more, role=BUTTON: El(role, name, (40, 2400, 600, 60), acts=("press",), states=away | set(more))
+        top, _b = brave(1, fold("\ue93b Hours of Operation"), fold("Lockers", A.EXPANDED), fold("Menu", A.HAS_POPUP),
+                        fold("[show]"), fold("[show]"), fold("Parking", role=62))
+        use(top, (170, 90, 968, 758))
+        A.bus.address = "https://resort.example.com/"
+        self.assertEqual(A.page({})["page"]["folded"], ["Hours of Operation", "Parking"])
+
     def test_scaled_display_the_page_has_its_own_unit(self):
         for k in (1.5, 2):
             screen = {"x": 0, "y": 0, "width": round(1600 / k), "height": round(1200 / k)}

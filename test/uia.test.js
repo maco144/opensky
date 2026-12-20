@@ -198,6 +198,7 @@ test("the page in front comes back as tidy, capped text", async () => {
                 "x".repeat(20000),
               truncated: true,
               secret: "not passed on",
+              folded: ["Hours of Operation", 7, " ", "y".repeat(200)],
             },
           }
         : { id: req.id, foreground: { title: "", process: "" } };
@@ -211,6 +212,7 @@ test("the page in front comes back as tidy, capped text", async () => {
   assert.ok(page.text.length <= 600);
   assert.strictEqual(page.truncated, true);
   assert.strictEqual(page.secret, undefined);
+  assert.deepStrictEqual(page.folded, ["Hours of Operation", "y".repeat(120)]);
   uia.close();
 });
 
