@@ -37,7 +37,7 @@ function clean(e) {
     ["text", 2001],
   ])
     if (typeof e[key] === "string") out[key] = str(e[key], max);
-  for (const key of ["typable", "on", "twice", "late"])
+  for (const key of ["typable", "on", "twice", "late", "popup"])
     if (typeof e[key] === "boolean") out[key] = e[key];
   if (e.kind === "fill" && PRIVATE.test(out.name || ""))
     return { kind: "password", t: out.t };

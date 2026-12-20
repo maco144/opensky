@@ -64,6 +64,11 @@ test("a press it missed, or read late, is passed on as such", () => {
   );
 });
 
+test("a choice from a browser's own list says so", () => {
+  const e = { kind: "click", type: "ListItem", name: "18901", popup: true };
+  assert.equal(clean(e).popup, true);
+});
+
 test("cancel forgets everything; a forgotten recording stops by itself but waits for done", async () => {
   let child = helper();
   const r = new Recorder({ spawn: () => child, limit: 10 });
