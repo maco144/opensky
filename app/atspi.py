@@ -23,9 +23,9 @@ NULL = "/org/a11y/atspi/null"
 SCREEN, WINDOW = 0, 1
 
 # AT-SPI states (bit numbers)
-ACTIVE, CHECKED, EDITABLE, ENABLED, EXPANDED = 1, 4, 7, 8, 10
+ACTIVE, CHECKED, EDITABLE, ENABLED, EXPANDABLE, EXPANDED = 1, 4, 7, 8, 9, 10
 FOCUSABLE, FOCUSED, PRESSED, SELECTABLE = 11, 12, 20, 22
-SENSITIVE, SHOWING, VISIBLE, INDETERMINATE, CHECKABLE, READ_ONLY = 24, 25, 30, 32, 41, 43
+SENSITIVE, SHOWING, VISIBLE, INDETERMINATE, CHECKABLE, HAS_POPUP, READ_ONLY = 24, 25, 30, 32, 41, 42, 43
 
 # AT-SPI roles, under the names the Windows reader uses: AIOS knows one set.
 PASSWORD = 40
@@ -684,6 +684,14 @@ def marks(req):
     return {"marks": out}
 
 
+def folded(doc):
+    """The sections of a page that are shut, by the name of the button that opens them: what is in
+    them is not in the page's text. Not menus, and not a name two of them have."""
+    names = [spoken(n.name) for n in nodes(select(doc, [43, 62], (EXPANDABLE, VISIBLE), 200))
+             if n.enabled and not n.has(EXPANDED) and not n.has(HAS_POPUP)]
+    return [n for n in names if 1 < len(n) <= 120 and names.count(n) == 1][:40]
+
+
 def page(req):
     """The web page in front as text. A password's value is never part of it."""
     most, w = int(req.get("max") or 12000), front()
@@ -708,7 +716,7 @@ def page(req):
             break
     joined = "\n".join(filter(None, (" ".join(line.split()) for line in "".join(text).split("\n"))))
     return {"page": {"title": w["title"], "url": str(url[0]) if url else "", "process": w["process"],
-                     "text": joined[:most], "truncated": len(joined) > most}}
+                     "text": joined[:most], "truncated": len(joined) > most, "folded": folded(docs[0])}}
 
 
 # ── pressing ─────────────────────────────────────────────────────────────────
