@@ -198,6 +198,17 @@ test("a quick tap still counts as your hand, for a moment", async (t) => {
   await until(() => !d.hands.typing());
 });
 
+test("the bar's size is told, and an older desktop says no to it", async (t) => {
+  const d = await desktop(t, (m) =>
+    m.op === "bar" && m.height > 200
+      ? { ok: false, error: "unknown variant `bar`" }
+      : {},
+  );
+  assert.equal(await d.hands.bar(94.4), true);
+  assert.equal(d.asked.at(-1).height, 94);
+  assert.equal(await d.hands.bar(300), false);
+});
+
 test("the keyboard goes back, and nothing runs before your Enter is up", async (t) => {
   const d = await desktop(t);
   d.say(table(true));

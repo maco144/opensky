@@ -229,6 +229,13 @@ class Hands {
   grab() {
     return this.ask({ op: "keyboard", to: "mine" });
   }
+  // The bar is the lowest `height` of its window. Says no on a desktop from before this.
+  bar(height) {
+    return this.ask({ op: "bar", height: Math.round(height) }).then(
+      () => true,
+      () => false,
+    );
+  }
   // The Enter that sent a command is still down when it gets here: nothing runs until it is up.
   async release() {
     await this.ask({ op: "keyboard", to: "back" });

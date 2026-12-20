@@ -384,8 +384,12 @@ ipcMain.handle("testScreen", async () => {
   }
   return false;
 });
+// On the AIOS desktop the bar's window keeps one size, and the bar grows inside it: a window that
+// changes size shows the bar cut off until its page has caught up, on an old laptop for long.
+let roomy = 0;
 function position(height) {
   const a = primary().workArea;
+  if (roomy) height = roomy = Math.min(670, a.height - 24);
   bar.setBounds({
     x: Math.round(a.x + (a.width - 480) / 2),
     y: a.y + 12,
@@ -1000,7 +1004,8 @@ ipcMain.handle("save", (_, prefs) => {
 });
 ipcMain.on("resize", (_, h) => {
   if (bar.isDestroyed()) return;
-  const height = Math.max(82, Math.min(670, Math.ceil(h)));
+  const height = Math.max(82, Math.min(roomy || 670, Math.ceil(h)));
+  if (roomy) return void driver.bar(height);
   const bounds = bar.getBounds();
   const area = screen.getDisplayMatching(bounds).workArea;
   const y = Math.max(area.y, Math.min(bounds.y, area.y + area.height - height));
@@ -1145,7 +1150,7 @@ function trayMenu() {
     ]),
   );
 }
-function windowFor(file, options) {
+function windowFor(file, options, query) {
   const win = new BrowserWindow({
     frame: false,
     transparent: true,
@@ -1166,7 +1171,7 @@ function windowFor(file, options) {
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
-  win.loadFile(path.join(__dirname, file + ".html"));
+  win.loadFile(path.join(__dirname, file + ".html"), { query });
   return win;
 }
 if (!app.requestSingleInstanceLock() || process.argv.includes("--stop"))
@@ -1212,11 +1217,13 @@ else
     );
     overlay = windowFor("overlay", { focusable: false, ...primary().bounds });
     overlay.setIgnoreMouseEvents(true);
-    bar = windowFor("bar", {
-      width: 480,
-      height: 94,
-      ...(mac ? { type: "panel" } : {}),
-    });
+    if (await driver.bar?.(94))
+      roomy = Math.min(670, primary().workArea.height - 24);
+    bar = windowFor(
+      "bar",
+      { width: 480, height: roomy || 94, ...(mac ? { type: "panel" } : {}) },
+      roomy ? { roomy: "1" } : {},
+    );
     visibility = new Visibility(bar);
     // There, pictures and clicks go past the bar: it never has to hide.
     if (driver.hands) visibility.park = () => false;
