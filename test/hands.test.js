@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { once } = require("node:events");
 const fs = require("node:fs");
 const net = require("node:net");
 const os = require("node:os");
@@ -100,6 +101,34 @@ test("it says who it is, then clicks, scrolls, presses and types", async (t) => 
   ]);
   await assert.rejects(h.press("ctrl+--help"));
   assert.equal((await h.monitor()).width, 800);
+});
+
+test("a start slower than any answer may take still gets the hands", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aios-"));
+  const file = path.join(dir, "wayland-9.sock");
+  const server = net.createServer();
+  await new Promise((r) => server.listen(file, r));
+  const hands = new Hands("k", file, 42);
+  const [socket] = await once(server, "connection");
+  t.after(() => {
+    hands.socket.destroy();
+    socket.destroy();
+    server.close();
+    fs.rmSync(dir, { recursive: true });
+  });
+  const [first] = await once(socket, "data");
+  t.mock.timers.tick(60_000);
+  socket.write(JSON.stringify({ ok: true, n: JSON.parse(first).n }) + "\n");
+  await hands.ready;
+  await once(socket, "data"); // it watches, and the windows come late too
+  const monitor = hands.monitor();
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(50);
+  socket.write(JSON.stringify(table()) + "\n");
+  await once(hands.socket, "data");
+  t.mock.timers.tick(50);
+  assert.equal((await monitor).width, 800);
 });
 
 test("a picture in pieces, with lines before and after it", async (t) => {

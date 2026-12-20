@@ -101,13 +101,13 @@ class Hands {
       this.gone = true;
       for (const w of this.waiting.values()) w(null);
     });
-    this.ready = this.ask({
-      op: "hands",
-      key,
-      pid,
-      top: ["Opensky"],
-      over: ["Opensky Overlay"],
-    }).then(() => void this.socket.write('{"op":"watch"}\n'));
+    // No limit: the key works once, so giving up here would be for good, and on an old laptop
+    // Opensky's own start keeps it from reading the answer for longer than any other takes.
+    const me = { op: "hands", key, pid };
+    const names = { top: ["Opensky"], over: ["Opensky Overlay"] };
+    this.ready = this.ask({ ...me, ...names }, null).then(
+      () => void this.socket.write('{"op":"watch"}\n'),
+    );
     this.ready.catch(() => {});
     // In place of Electron's, which Wayland gives no keys.
     this.keys = {
@@ -184,7 +184,7 @@ class Hands {
           ),
         );
       };
-      const timer = setTimeout(done, ms);
+      const timer = ms && setTimeout(done, ms);
       this.waiting.set(n, done);
       this.socket.write(JSON.stringify({ ...what, n }) + "\n");
     });
@@ -202,7 +202,8 @@ class Hands {
   }
   async monitor() {
     await this.ready;
-    if (!this.table) await pause(50);
+    for (let i = 0; !this.table && !this.gone && i < ANSWER_MS / 50; i++)
+      await pause(50);
     if (!this.table) throw Error("The AIOS desktop did not answer.");
     const { x, y, width, height } = this.table.displays[0];
     return { name: "AIOS", x, y, width, height };
