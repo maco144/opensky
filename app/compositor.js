@@ -10,7 +10,7 @@ const path = require("node:path");
 const { GONE, PRIVATE } = require("./window-rules");
 
 const AGAIN_MS = 2000;
-const ANSWER_MS = 2000;
+const ANSWER_MS = 15000; // as in hands.js
 const SETTLE_MS = 1000;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 

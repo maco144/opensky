@@ -238,7 +238,7 @@ def aios(path):
     """The AIOS desktop (aios-compositor) says all of it itself."""
     try:
         with socket.socket(socket.AF_UNIX) as s:
-            s.settimeout(2)
+            s.settimeout(15)  # an old laptop at its busiest; a desktop that closes ends it at once
             s.connect(path)
             s.sendall(b'{"op":"list"}\n')
             with s.makefile() as answer:

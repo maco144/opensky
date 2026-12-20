@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const net = require("node:net");
 const { chord, linux } = require("./linux");
 
-const ANSWER_MS = 5000;
+const ANSWER_MS = 15000; // an old laptop at its busiest; a desktop that closes ends it at once
 const TYPE_MS = 60000;
 const TAP_MS = 60;
 const UP_MS = 1500;
