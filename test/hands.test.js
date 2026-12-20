@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
-const { Hands, givenKey } = require("../app/hands");
+const { Hands, givenKey, inBrowser } = require("../app/hands");
 const { Views } = require("../app/view");
 
 const table = (held = false) => ({
@@ -228,4 +228,54 @@ test("a click planned on an older screen is refused", async (t) => {
   windows = [{ id: "1:9", ...at, width: 50 }, ...windows]; // a menu opened
   await assert.rejects(check([{ x: 10, y: 10 }]), /another window is there/);
   await check([{ x: 300, y: 10 }]);
+});
+
+test("an address opens in the browser on this desktop, on its own profile", async (t) => {
+  const proc = fs.mkdtempSync(path.join(os.tmpdir(), "proc-"));
+  t.after(() => fs.rmSync(proc, { recursive: true }));
+  const program = (pid, exe, line) => {
+    fs.mkdirSync(path.join(proc, String(pid)));
+    fs.symlinkSync(exe, path.join(proc, String(pid), "exe"));
+    fs.writeFileSync(path.join(proc, String(pid), "cmdline"), line);
+  };
+  const url = "https://a.example/?q=1";
+  const how = (pid, u) => inBrowser(pid, u, proc);
+  program(
+    1,
+    "/opt/google/chrome/chrome",
+    "chrome --x --user-data-dir=/a b --y",
+  );
+  program(
+    2,
+    "/opt/b/brave",
+    "brave\0--user-data-dir=/p\0https://old.example\0",
+  );
+  program(3, "/opt/b/brave", "brave\0--x\0");
+  program(4, "/usr/bin/python3", "python3\0--user-data-dir=/p\0");
+  assert.deepEqual(how(1, url).args, ["--user-data-dir=/a b", url]);
+  assert.deepEqual(how(2, url).args, ["--user-data-dir=/p", url]);
+  assert.deepEqual(how(3, url), { file: "/opt/b/brave", args: [url] });
+  assert.equal(how(4, url), null);
+  assert.equal(how(99, url), null);
+
+  const d = await desktop(t);
+  const ran = [];
+  const run = (...a) => (ran.push(a), { on() {}, unref() {} });
+  assert.equal(await d.hands.openUrl(url, run, how), false);
+  d.hands.table.windows = [
+    { id: 7, pid: 4, mode: "floating" },
+    { id: 8, pid: 2, mode: "hidden" },
+  ];
+  assert.equal(await d.hands.openUrl(url, run, how), true);
+  await until(() => d.asked.at(-1).op === "arrange");
+  assert.deepEqual(d.asked.at(-1), {
+    op: "arrange",
+    id: 8,
+    mode: "floating",
+    front: true,
+  });
+  assert.deepEqual(ran[0].slice(0, 2), [
+    "/opt/b/brave",
+    ["--user-data-dir=/p", url],
+  ]);
 });
