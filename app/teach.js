@@ -20,6 +20,7 @@ const KINDS = [
   "password",
   "document",
   "shell",
+  "missed",
 ];
 const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
 
@@ -36,7 +37,7 @@ function clean(e) {
     ["text", 2001],
   ])
     if (typeof e[key] === "string") out[key] = str(e[key], max);
-  for (const key of ["typable", "on", "twice"])
+  for (const key of ["typable", "on", "twice", "late"])
     if (typeof e[key] === "boolean") out[key] = e[key];
   if (e.kind === "fill" && PRIVATE.test(out.name || ""))
     return { kind: "password", t: out.t };

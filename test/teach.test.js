@@ -56,6 +56,14 @@ test("what goes into a private box never leaves the computer", () => {
   assert.equal(clean({ kind: "fill", name: "Shipping", text: "a" }).text, "a");
 });
 
+test("a press it missed, or read late, is passed on as such", () => {
+  assert.deepEqual(clean({ kind: "missed", t: 7 }), { kind: "missed", t: 7 });
+  assert.equal(
+    clean({ kind: "click", type: "Button", name: "More", late: true }).late,
+    true,
+  );
+});
+
 test("cancel forgets everything; a forgotten recording stops by itself but waits for done", async () => {
   let child = helper();
   const r = new Recorder({ spawn: () => child, limit: 10 });
