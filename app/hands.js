@@ -4,6 +4,7 @@
 //
 // The desktop itself keeps the person first: nothing happens while they hold a key or a button,
 // and typing stops before a key of theirs reaches an app.
+const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const net = require("node:net");
 const { chord, linux } = require("./linux");
@@ -21,6 +22,27 @@ function givenKey(env = process.env, read = () => fs.readFileSync(0, "utf8")) {
   if (!given) return null;
   try {
     return read().trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// Chromium browsers hand an address to the copy already running on the same profile.
+const CHROMIUM =
+  /^(chrome|chromium|chromium-browse|brave|brave-browser|msedge|vivaldi|vivaldi-bin|opera)$/;
+// How to open an address in the browser that is process `pid`, or null when it is none of these.
+function inBrowser(pid, url, proc = "/proc") {
+  try {
+    const exe = fs.readlinkSync(`${proc}/${pid}/exe`);
+    if (!CHROMIUM.test(exe.split("/").pop())) return null;
+    // Chrome writes its own command line over with spaces for the zeros.
+    const line = fs
+      .readFileSync(`${proc}/${pid}/cmdline`, "utf8")
+      .replace(/\0/g, " ");
+    const profile = line.match(
+      /--user-data-dir=.+?(?=\s+--|\s+[a-z]+:|\s*$)/,
+    )?.[0];
+    return { file: exe, args: [...(profile ? [profile] : []), url] };
   } catch {
     return null;
   }
@@ -195,6 +217,26 @@ class Hands {
       await this.release();
     }
   }
+  // A new tab in the browser open on this desktop, in front. The default browser may be on another
+  // one: on WSL it is often the Windows one. False when none is open here.
+  async openUrl(url, run = spawn, how = inBrowser) {
+    for (const w of this.table?.windows ?? []) {
+      const open = how(w.pid, url);
+      if (!open) continue;
+      // As any program may ask; only what the hands do is numbered.
+      const mode = w.mode === "hidden" ? "floating" : w.mode;
+      const front = { op: "arrange", id: w.id, mode, front: true };
+      this.socket.write(JSON.stringify(front) + "\n");
+      const child = run(open.file, open.args, {
+        detached: true,
+        stdio: "ignore",
+      });
+      child.on("error", () => {}); // the kernel looks whether the page came up
+      child.unref();
+      return true;
+    }
+    return false;
+  }
   move({ x, y }) {
     return this.ask({ op: "move", x, y });
   }
@@ -216,4 +258,4 @@ class Hands {
     await this.ask({ op: "type", text }, TYPE_MS);
   }
 }
-module.exports = { Hands, givenKey };
+module.exports = { Hands, givenKey, inBrowser };

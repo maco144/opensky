@@ -945,8 +945,9 @@ function connect() {
     ...(recorder ? { teach: recorder } : {}),
     // Opens it in its usual app; "" on success, else why not.
     openPath: (file) => shell.openPath(file),
-    // A new tab of the default browser.
-    openUrl: (url) => shell.openExternal(url),
+    // A new tab of the default browser, or of the one open on the AIOS desktop.
+    openUrl: async (url) =>
+      (await driver.openUrl?.(url)) || shell.openExternal(url),
     // After a typed yes: hand focus back and let the keys come up before acting.
     settle: async () => {
       await release();
