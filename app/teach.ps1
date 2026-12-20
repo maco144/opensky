@@ -5,9 +5,10 @@
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
-Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, UIAutomationProvider @"
+Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, UIAutomationProvider, WindowsBase @"
 using System; using System.Runtime.InteropServices; using System.Text; using System.Threading;
-public class OskyDown { public int kind, x, y; public bool twice; public long t; public IntPtr root; }
+public class OskySee { public long at; public int x, y, times; public string type = "", name = "", toggle = ""; public bool password; public System.Windows.Rect box; }
+public class OskyDown { public int kind, x, y; public bool twice; public long t; public IntPtr root; public OskySee see; }
 public static class OskyRec {
   [StructLayout(LayoutKind.Sequential)] public struct PT { public int x, y; }
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k);
@@ -38,7 +39,62 @@ public static class OskyRec {
     var t = new Thread(() => { try { System.Windows.Automation.ClientSettings.RegisterClientSideProviders(new System.Windows.Automation.ClientSideProviderDescription[0]); } catch (Exception e) { err = e.Message; } });
     t.Start(); t.Join(); return err;
   }
+  // What is under the pointer, and what has the keyboard, read all the time: a press is then about
+  // what was there before it. Read afterwards, a menu that opens under the pointer is taken for
+  // the button that opened it (x.com, 12-20: every press became its first item, "Delete").
+  static readonly string[] Press = { "Button", "MenuItem", "Hyperlink", "TabItem", "CheckBox", "RadioButton", "ListItem", "SplitButton", "ComboBox", "TreeItem", "Edit", "DataItem" };
+  static readonly string[] Whole = { "Button", "MenuItem", "Hyperlink", "TabItem", "CheckBox", "RadioButton" };
+  static OskySee[] under = new OskySee[6]; static int n; static OskySee keyed;
+  public static OskySee Look(System.Windows.Automation.AutomationElement el) {
+    OskySee hit = null; var up = System.Windows.Automation.TreeWalker.ControlViewWalker;
+    for (int i = 0; el != null && i < 7; i++) {
+      var c = el.Current; string k = c.ControlType.ProgrammaticName.Replace("ControlType.", ""); bool press = Array.IndexOf(Press, k) >= 0;
+      if (hit == null || press) {
+        hit = new OskySee { type = k, password = c.IsPassword, box = c.BoundingRectangle }; hit.name = hit.password ? "" : c.Name ?? ""; object p;
+        if ((k == "CheckBox" || k == "Button") && el.TryGetCurrentPattern(System.Windows.Automation.TogglePattern.Pattern, out p)) hit.toggle = ((System.Windows.Automation.TogglePattern)p).Current.ToggleState.ToString();
+      }
+      if (press || k == "Window" || k == "Document") break;
+      el = up.GetParent(el);
+    }
+    if (hit != null) hit.at = Now();
+    return hit;
+  }
+  static void Keep(bool pointer) {
+    PT was = new PT(); long due = 0; int times = 0;
+    while (!Stopped) {
+      try {
+        PT p; GetCursorPos(out p);
+        if (Now() >= due || (pointer && (p.x != was.x || p.y != was.y))) {
+          times = p.x == was.x && p.y == was.y ? times + 1 : 1;
+          was = p; due = Now() + (times < 3 ? 0 : 80);
+          var s = Look(pointer ? System.Windows.Automation.AutomationElement.FromPoint(new System.Windows.Point(p.x, p.y)) : System.Windows.Automation.AutomationElement.FocusedElement);
+          lock (under) { if (!pointer) keyed = s; else if (s != null) { s.x = p.x; s.y = p.y; s.times = times; under[n++ % under.Length] = s; } }
+        }
+      } catch { if (!pointer) lock (under) keyed = null; }
+      Thread.Sleep(15);
+    }
+  }
+  // The last reading that ended before the press and has the point in it; null: pressed too soon
+  // after the pointer came, so it can only be read late.
+  static OskySee Before(int kind, int x, int y, long t) {
+    lock (under) {
+      var key = keyed != null && keyed.at <= t && t - keyed.at < 1500 ? keyed : null;
+      if (kind == 2) return key;
+      // A menu over the button that opened it: asked what is at this point, a browser can go on
+      // naming the button. The menu has the keyboard, and that is never wrong.
+      if (key != null && Array.IndexOf(Whole, key.type) >= 0 && key.box.Contains(new System.Windows.Point(x, y))) return key;
+      OskySee best = null;
+      foreach (var s in under) if (s != null && s.at <= t && t - s.at < 1500 && (best == null || s.at > best.at)) best = s;
+      // Read at this very place, or a button that reaches here. Not a page or a list row: those
+      // reach here too, with something else on them.
+      if (best == null) return null;
+      // A browser's first answer for a new place is rough (the box around the button); its next is not.
+      if (best.times > 1 && Math.Abs(best.x - x) < 5 && Math.Abs(best.y - y) < 5) return best;
+      return Array.IndexOf(Whole, best.type) >= 0 && best.box.Contains(new System.Windows.Point(x, y)) ? best : null;
+    }
+  }
   public static void Run() {
+    foreach (bool pointer in new[] { true, false }) { bool which = pointer; var keep = new Thread(() => Keep(which)); keep.IsBackground = true; keep.Start(); }
     bool swap = GetSystemMetrics(23) != 0;
     int[] keys = { swap ? 2 : 1, swap ? 1 : 2, 13 };
     var was = new bool[3];
@@ -57,6 +113,7 @@ public static class OskyRec {
                 last = d.twice ? -10000 : d.t; at = p;
               }
             }
+            d.see = Before(i, d.x, d.y, d.t);
             lock (q) q.Enqueue(d);
           }
           was[i] = down;
@@ -83,7 +140,8 @@ $AddressNames = @("Address and search bar", "Search with Google or enter address
 # The taskbar, Start and the desktop's own surfaces: what they open shows up as a window.
 $ShellWindows = @("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "XamlExplorerHostIslandWindow", "TaskListThumbnailWnd", "MultitaskingViewFrame", "ForegroundStaging")
 $ShellApps = @("searchhost", "startmenuexperiencehost", "shellexperiencehost", "textinputhost")
-$Press = @("Button", "MenuItem", "Hyperlink", "TabItem", "CheckBox", "RadioButton", "ListItem", "SplitButton", "ComboBox", "TreeItem", "Edit", "DataItem")
+# What Enter presses; in a box it is the box that gets it.
+$Keys = @("Button", "MenuItem", "Hyperlink", "TabItem", "CheckBox", "RadioButton", "ListItem", "SplitButton", "TreeItem", "DataItem")
 function Kind($ct) { $ct.ProgrammaticName -replace '^ControlType\.', '' }
 function Cut($s, $n) { $s = "$s"; $s.Substring(0, [Math]::Min($n, $s.Length)) }
 $procs = @{}
@@ -149,64 +207,56 @@ function Focus {
   if ($e.doc) { $ro = $true; try { $ro = $f.GetCurrentPattern($VP).Current.IsReadOnly } catch { $ro = $Browsers -contains (Proc $c.ProcessId) }; if ($ro) { return } }
   $script:Ed = $e; $e.last = ""; Reread; $e.before = $e.last
 }
-function Describe($el) {
-  $type = ""; $hit = $null
-  for ($i = 0; $el -and $i -lt 7; $i++) {
-    $c = $el.Current; $k = Kind $c.ControlType
-    if (-not $hit) { $hit = @{ el = $el; type = $k; name = $c.Name } }
-    if ($Press -contains $k) { $hit = @{ el = $el; type = $k; name = $c.Name }; break }
-    if (@("Window", "Document") -contains $k) { break }
-    $el = $Walker.GetParent($el)
-  }
-  $hit
-}
-function Clicked($hit, $twice) {
-  if (-not $hit) { return }
+function Clicked($hit, $twice, $late) {
+  if (-not $hit) { Out @{ kind = "missed" }; return }
   $o = @{ kind = "click"; type = $hit.type; name = (Cut $hit.name 120); twice = [bool]$twice }
-  try { $o.password = [bool]$hit.el.Current.IsPassword } catch {}
-  if ($o.password) { $o.name = "" }
-  $p = $null
-  if (@("CheckBox", "Button", "RadioButton") -contains $hit.type) {
-    if ($hit.type -eq "RadioButton") { $o.on = $true }
-    elseif ($hit.el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $o.on = "$($p.Current.ToggleState)" -ne "On" }
-  }
+  if ($hit.password) { $o.password = $true }
+  if ($late) { $o.late = $true }
+  # A reading from before the press: the press turned it over. One from after it already shows that.
+  if ($hit.type -eq "RadioButton") { $o.on = $true }
+  elseif ($hit.toggle) { $o.on = ($hit.toggle -eq "On") -eq [bool]$late }
   Out $o
 }
 function Down($d) {
   if ($d.kind -eq 2) {
     if ($Mine -contains [OskyRec]::Pid([OskyRec]::GetForegroundWindow())) { return }
-    if ($script:Ed) {
+    if ($script:Ed -and -not ($d.see -and $Keys -contains $d.see.type)) {
       if ($script:Ed.password -or $script:Ed.doc) { return }
       # What was typed up to now; a box the page has already emptied keeps its last reading.
       $was = $script:Ed.last; Reread; if (-not $script:Ed.last) { $script:Ed.last = $was }
       $a = $script:Ed.address; $n = $script:Ed.name; Leave $false
       if (-not $a) { Out @{ kind = "enter"; name = $n } }
-    } else { try { $h = Describe $AE::FocusedElement; if ($Press -contains $h.type) { Clicked $h $false } } catch {} }
+    } else {
+      # Enter on a button or a menu item presses it.
+      $h = $d.see; $late = -not $h
+      if ($late) { try { $h = [OskyRec]::Look($AE::FocusedElement) } catch {} }
+      if ($h -and $Keys -contains $h.type) { Clicked $h $false $late }
+    }
     return
   }
   if ($Mine -contains [OskyRec]::Pid($d.root)) { return }
-  # First of all, before the click changes the page: what is under it.
-  $hit = $null
-  try { $hit = Describe ($AE::FromPoint((New-Object System.Windows.Point($d.x, $d.y)))) } catch {}
+  $hit = $d.see; $late = -not $hit
+  if ($late) { try { $hit = [OskyRec]::Look($AE::FromPoint((New-Object System.Windows.Point($d.x, $d.y)))) } catch {} }
   if (IsShell $d.root) { Leave $false; Address; Out @{ kind = "shell" }; return }
   $inBar = $script:Ed -and $script:Ed.address
   Reread; Leave $false
   if ($inBar -and $hit -and $hit.type -eq "ListItem") { return }   # a suggestion under the address bar
   if (-not $inBar) { Address }
   Window $d.root
-  if ($d.kind -eq 1) { Out @{ kind = "right_click"; name = (Cut $hit.name 120) } } else { Clicked $hit $d.twice }
+  if ($d.kind -eq 1) { Out @{ kind = "right_click"; name = (Cut $hit.name 120) } } else { Clicked $hit $d.twice $late }
 }
+function Take($d) { try { Down $d } catch { Out @{ kind = "missed" } } }
 [OskyRec]::Run()
 Out @{ ready = $true }
 $n = 0
 while (-not [OskyRec]::Stopped) {
   try {
-    while ($d = [OskyRec]::Next()) { Down $d }
+    while ($d = [OskyRec]::Next()) { Take $d }
     if ($n % 4 -eq 0) { Reread }
     if ($n % 10 -eq 0) { Window ([OskyRec]::GetForegroundWindow()); Focus }
     if ($Bar -and [OskyRec]::Now() -ge $BarDue) { Address }
   } catch {}
   $n++; Start-Sleep -Milliseconds 10
 }
-try { while ($d = [OskyRec]::Next()) { Down $d }; Leave $true; Address } catch {}
+try { while ($d = [OskyRec]::Next()) { Take $d }; Leave $true; Address } catch {}
 Out @{ end = $true }
