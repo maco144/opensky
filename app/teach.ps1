@@ -170,7 +170,9 @@ function Window($h) {
   Out $o
 }
 # The field the cursor is in, and the last thing it held.
-$Ed = $null; $Bar = $null; $BarDue = 0
+# Held: what each box held when the cursor left it. A list of suggestions takes the cursor, fills
+# the box and gives it back: without this the box seems to have held that all along (12-20).
+$Held = @{}; $Ed = $null; $Bar = $null; $BarDue = 0
 function Address { if ($script:Bar) { $u = Value $script:Bar; $script:Bar = $null; if ($u) { Out @{ kind = "url"; url = (Cut $u 2000) } } } }
 function Leave($gone) {
   $e = $script:Ed; if (-not $e) { return }
@@ -180,7 +182,7 @@ function Leave($gone) {
     else { Out @{ kind = "fill"; type = $e.type; name = $e.name; text = (Cut $e.last 2001); typable = $e.typable } }
     $e.before = $e.last
   }
-  if ($gone) { $script:Ed = $null }
+  if ($gone) { if (-not $e.password) { $Held[$e.id] = $e.last }; $script:Ed = $null }
 }
 function Reread {
   $e = $script:Ed; if (-not $e -or $e.password) { return }
@@ -205,13 +207,14 @@ function Focus {
   # A web page is itself a Document, with the cursor in it whenever it is in front: only one that
   # can be written in counts.
   if ($e.doc) { $ro = $true; try { $ro = $f.GetCurrentPattern($VP).Current.IsReadOnly } catch { $ro = $Browsers -contains (Proc $c.ProcessId) }; if ($ro) { return } }
-  $script:Ed = $e; $e.last = ""; Reread; $e.before = $e.last
+  $script:Ed = $e; $e.last = ""; Reread; $e.before = if ($Held.ContainsKey($id)) { $Held[$id] } else { $e.last }
 }
-function Clicked($hit, $twice, $late) {
+function Clicked($hit, $twice, $late, $popup) {
   if (-not $hit) { Out @{ kind = "missed" }; return }
   $o = @{ kind = "click"; type = $hit.type; name = (Cut $hit.name 120); twice = [bool]$twice }
   if ($hit.password) { $o.password = $true }
   if ($late) { $o.late = $true }
+  if ($popup) { $o.popup = $true }
   # A reading from before the press: the press turned it over. One from after it already shows that.
   if ($hit.type -eq "RadioButton") { $o.on = $true }
   elseif ($hit.toggle) { $o.on = ($hit.toggle -eq "On") -eq [bool]$late }
@@ -235,6 +238,9 @@ function Down($d) {
     return
   }
   if ($Mine -contains [OskyRec]::Pid($d.root)) { return }
+  # A browser's own list of suggestions is a small nameless window of its own.
+  $front = [OskyRec]::GetForegroundWindow()
+  $popup = $d.root -ne $front -and [OskyRec]::Pid($d.root) -eq [OskyRec]::Pid($front) -and -not [OskyRec]::Title($d.root)
   $hit = $d.see; $late = -not $hit
   if ($late) { try { $hit = [OskyRec]::Look($AE::FromPoint((New-Object System.Windows.Point($d.x, $d.y)))) } catch {} }
   if (IsShell $d.root) { Leave $false; Address; Out @{ kind = "shell" }; return }
@@ -242,8 +248,8 @@ function Down($d) {
   Reread; Leave $false
   if ($inBar -and $hit -and $hit.type -eq "ListItem") { return }   # a suggestion under the address bar
   if (-not $inBar) { Address }
-  Window $d.root
-  if ($d.kind -eq 1) { Out @{ kind = "right_click"; name = (Cut $hit.name 120) } } else { Clicked $hit $d.twice $late }
+  if (-not $popup) { Window $d.root }
+  if ($d.kind -eq 1) { Out @{ kind = "right_click"; name = (Cut $hit.name 120) } } else { Clicked $hit $d.twice $late $popup }
 }
 function Take($d) { try { Down $d } catch { Out @{ kind = "missed" } } }
 [OskyRec]::Run()
