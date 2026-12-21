@@ -327,3 +327,46 @@ test("an address opens in the browser on this desktop, on its own profile", asyn
     ["--user-data-dir=/p", url],
   ]);
 });
+
+test("open windows by name, as switch_to and close_window ask for them; never Opensky's own", async (t) => {
+  const d = await desktop(t, () => ({}));
+  const win = (id, app, title, more = {}) => ({
+    id,
+    pid: 100 + id,
+    app,
+    title,
+    mode: "floating",
+    front: false,
+    dialog: false,
+    ...more,
+  });
+  d.say({
+    ...table(),
+    windows: [
+      win(1, "brave-browser", "eudaimonia.win - Brave"),
+      win(2, "win.eudaimonia.Home", "AIOS"),
+      win(3, "opensky", "Opensky", { pid: process.pid }),
+      win(4, "foot", "Terminal"),
+    ],
+  });
+  await until(() => d.hands.table.windows.length === 4);
+  assert.deepEqual(d.hands.windowsNamed("brave"), [
+    {
+      id: "1",
+      title: "eudaimonia.win - Brave",
+      process: "brave",
+      tab: null,
+      exact: true,
+    },
+  ]);
+  assert.equal(
+    d.hands.windowsNamed("eudaimonia.win")[0].exact,
+    true,
+    "the page in front names the window",
+  );
+  assert.deepEqual(d.hands.windowsNamed("opensky"), []);
+  assert.deepEqual(d.hands.windowsNamed(""), []);
+  await d.hands.focusWindow("4");
+  assert.deepEqual(d.asked.at(-1), { op: "front", id: 4, n: d.asked.at(-1).n });
+  await assert.rejects(d.hands.focusWindow("9"), /gone/);
+});
