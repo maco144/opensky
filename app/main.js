@@ -1065,7 +1065,9 @@ ipcMain.handle("voice", async (_, automatic = false) => {
             ? "Preparing OpenRouter…"
             : provider() === "minicpm"
               ? "Loading MiniCPM Live…"
-              : "Checking local Whisper…",
+              : provider() === "aios"
+                ? "Preparing voice…"
+                : "Checking local Whisper…",
     );
     await client.voiceReady();
   }
