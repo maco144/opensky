@@ -95,8 +95,9 @@ class Aios {
     this.hearing = new Map(); // recordings sent to AIOS, waiting for their words
     this.speech = new Speech(
       () => {
+        if (!this.speech.held) this.spokenTo = this.approval;
         this.interrupt();
-        this.status("Listening…");
+        this.status(this.asked("Listening…"));
       },
       (audio) => this.ask(null, audio),
       this.prepare,
@@ -149,6 +150,14 @@ class Aios {
   }
   audio(data) {
     this.speech.push(data);
+  }
+  hold() {
+    this.spokenTo = this.approval;
+    this.speech.hold();
+  }
+  // With the question that waits, if one does: what is said next answers it.
+  asked(text) {
+    return this.approval && this.question ? text + " · " + this.question : text;
   }
 
   // ── the socket ──────────────────────────────────────────────────────────
@@ -496,11 +505,11 @@ class Aios {
       this.approval = msg.approval_id;
       this.disarm?.();
       this.preview?.();
-      this.status(
+      this.question =
         "Approve? " +
-          String(msg.summary || msg.tool_name).slice(0, 160) +
-          " · yes, yes to all or no",
-      );
+        String(msg.summary || msg.tool_name).slice(0, 160) +
+        " · yes, yes to all or no";
+      this.status(this.question);
       this.asking?.(true);
       return;
     }
@@ -560,17 +569,32 @@ class Aios {
     }
   }
   async turnFor(text, audio) {
+    // The question there was when this was said. Its words take a second to come, and by then there
+    // may be another: a yes is for the one that was seen.
+    const spokenTo =
+      this.spokenTo === undefined ? this.approval : this.spokenTo;
+    this.spokenTo = undefined;
     if (audio) {
       try {
         text = await this.words(audio);
       } catch (e) {
         // Not heard is not a failed request: one that runs, or waits for a yes, goes on.
-        return this.turn ? this.status(e.message) : this.done(e.message);
+        return this.turn
+          ? this.status(this.asked(e.message))
+          : this.done(e.message);
       }
       if (!text)
         return this.turn
-          ? this.status("I did not catch that. Say it again.")
+          ? this.status(this.asked("I did not catch that. Say it again."))
           : this.done("I did not catch that. Say it again.");
+    }
+    if (audio && spokenTo !== this.approval && answerOf(text) !== null) {
+      if (this.approval)
+        return this.status(this.asked("This question is a new one"));
+      if (spokenTo) {
+        const closed = "That question is closed.";
+        return this.turn ? this.status(closed) : this.done(closed);
+      }
     }
     if (this.approval) {
       const answer = answerOf(text, !!audio);

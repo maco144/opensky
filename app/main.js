@@ -139,6 +139,7 @@ const driver = handsKey
     ? require("./linux").linux()
     : require("./native");
 const globalShortcut = driver.keys ?? electronShortcut;
+const TAP_MS = 300; // the shortcut down for longer is held, for talking
 // Keep overlay bounds and input transparency under XWayland. Hyprland handles
 // actual input and capture, including native Wayland clients.
 if (driver.hypr) app.commandLine.appendSwitch("ozone-platform", "x11");
@@ -1039,8 +1040,9 @@ ipcMain.on("spoken", async () => {
   // Escape, or another request, came first. Speaking itself begins a new epoch, before this.
   if (token !== epoch || !live?.speech) return;
   if (live.speech.letGo()) return;
-  if (live.turn) status("I heard nothing. Hold Space while you talk.");
-  else finish("I heard nothing. Hold Space while you talk.");
+  const nothing = "I heard nothing. Hold the key while you talk.";
+  if (live.turn) status(live.asked(nothing));
+  else finish(nothing);
 });
 ipcMain.handle("voice", async (_, automatic = false, held = false) => {
   const requested = epoch;
@@ -1087,14 +1089,15 @@ ipcMain.handle("voice", async (_, automatic = false, held = false) => {
   }
   if (requested !== epoch) return;
   // Held: the bar keeps the keyboard, or it would not see the key come up.
-  if (held) client.speech.hold();
+  if (held) client.hold();
   else await release();
   if (requested !== epoch) return;
   voice = true;
   ui("busy", false);
   tip(listeningTip());
   watchEscape();
-  status(held ? "Listening… let go to send" : "Listening…");
+  const listening = held ? "Listening… let go to send" : "Listening…";
+  status(client.asked ? client.asked(listening) : listening);
   return { capture: !driver.direct, rate: client.rate || 24000 };
 });
 // Prepare the local CLI during typing. No microphone, frames or prompt are sent.
@@ -1265,7 +1268,25 @@ else
         bar.hide();
       } else show();
     };
-    shortcut = globalShortcut.register("Control+Space", toggle)
+    // Where the desktop says when the key is up: a tap is as above, and held, it is for talking, from
+    // anywhere. The bar shows, and the keyboard stays with the app that has it.
+    let pressed = 0;
+    const press = (tellsUp) => {
+      if (!tellsUp || provider() !== "aios" || !config.onboarded || voice)
+        return toggle();
+      pressed = Date.now();
+      visibility.parked = false;
+      if (!bar.isVisible()) bar.showInactive();
+      ui("hold", TAP_MS);
+    };
+    const up = () => {
+      if (!pressed) return;
+      const tap = Date.now() - pressed < TAP_MS;
+      pressed = 0;
+      ui("letGo", tap);
+      if (tap) toggle();
+    };
+    shortcut = globalShortcut.register("Control+Space", press, up)
       ? "Ctrl + Space"
       : globalShortcut.register("Alt+Space", toggle)
         ? "Alt + Space"

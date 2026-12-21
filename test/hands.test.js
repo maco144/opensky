@@ -254,6 +254,38 @@ test("shortcut keys: each press goes to the list the desktop had then", async (t
   );
 });
 
+test("shortcut keys: up is told once, to who was pressed, whatever the list is by then", async (t) => {
+  const asked = [];
+  const d = await desktop(t, (m) => {
+    if (m.op === "keys") asked.push(m);
+    return {};
+  });
+  const did = [];
+  const { keys } = d.hands;
+  keys.register(
+    "Control+Space",
+    (tellsUp) => did.push(tellsUp),
+    () => did.push("up"),
+  );
+  await until(() => asked.length === 1);
+  await pause(20);
+  d.say({ key: 0 }); // a desktop from before this
+  d.say({ key: 0, down: 65 });
+  await until(() => did.length === 2);
+  keys.register("Escape", () => did.push("stop"));
+  d.say({ up: 65 });
+  d.say({ up: 65 });
+  d.say({ key: 0, down: 65 });
+  await until(() => did.length === 4);
+  d.socket.destroy();
+  await until(() => did.length === 5);
+  assert.deepEqual(
+    did,
+    [false, true, "up", true, "up"],
+    "also when the desktop goes",
+  );
+});
+
 test("a click planned on an older screen is refused", async (t) => {
   const at = { x: 0, y: 0, width: 400, height: 300 };
   let windows = [{ id: "1", ...at }];

@@ -941,9 +941,72 @@ test("a spoken yes answers the question that waits, and what was not heard answe
   await say({ text: "Yeah." }); // what a spoken "no" was heard as
   assert.equal(Kernel.last.of("desktop_approval_response").length, 0);
   assert.equal(log.errors.length, 0, "the request goes on");
-  assert.ok(log.status.includes("Voice is busy. Say it again."));
+  assert.ok(
+    log.status.includes(
+      "Voice is busy. Say it again. · Approve? click Send · yes, yes to all or no",
+    ),
+    "with the question, which still waits",
+  );
   await say({ text: "Yes." });
   assert.equal(Kernel.last.of("desktop_approval_response")[0].approved, true);
+  c.close();
+});
+
+test("a spoken yes is for the question there was when it was said, and for no other", async () => {
+  const { c, log } = await voiced();
+  await c.ask("send the emails");
+  const { request_id } = Kernel.last.of("desktop_turn")[0];
+  const question = async (approval_id, summary) => {
+    Kernel.last.say({
+      type: "desktop_approval",
+      request_id,
+      approval_id,
+      summary,
+    });
+    await tick();
+  };
+  const loud = Buffer.alloc(640, 20);
+  const yes = async (between) => {
+    c.hold();
+    for (let i = 0; i < 10; i++) c.audio(loud);
+    assert.equal(c.speech.letGo(), true);
+    await tick();
+    await between?.();
+    Kernel.last.say({
+      type: "desktop_transcript",
+      request_id: Kernel.last.of("desktop_speech").at(-1).request_id,
+      text: "Yes.",
+    });
+    await tick();
+  };
+  const answered = () =>
+    Kernel.last.of("desktop_approval_response").map((m) => m.approval_id);
+  const closed = (approval_id) => {
+    Kernel.last.say({
+      type: "desktop_approval_closed",
+      request_id,
+      approval_id,
+    });
+    return tick();
+  };
+
+  await question("a1", "send it to Ada");
+  await yes(async () => {
+    await closed("a1");
+    await question("a2", "delete them all");
+  });
+  assert.deepEqual(
+    answered(),
+    [],
+    "a yes to the first is not one to the second",
+  );
+  assert.match(log.status.at(-1), /new one · Approve\? delete them all/);
+  await yes(() => closed("a2"));
+  assert.deepEqual(answered(), []);
+  assert.equal(Kernel.last.of("desktop_turn").length, 1, "nor a new request");
+  await question("a3", "send it to Bob");
+  await yes();
+  assert.deepEqual(answered(), ["a3"]);
   c.close();
 });
 
