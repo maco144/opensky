@@ -919,6 +919,14 @@ function connect() {
             });
           },
           page: (maxChars) => uia.page({ maxChars }),
+          ...(handsKey
+            ? {
+                windows: {
+                  search: async (name) => driver.windowsNamed(name),
+                  focus: (id) => driver.focusWindow(id),
+                },
+              }
+            : {}),
           ...(process.platform === "win32"
             ? {
                 power: (action) => require("./power").power(action),

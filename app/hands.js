@@ -286,6 +286,53 @@ class Hands {
       );
     start(open);
   }
+  // Open windows named like `name` (AIOS switch_to and close_window), from the desktop's own table.
+  // Not Opensky's: it is never what the person means. `process` as Windows names it: Brave, not
+  // brave-browser.
+  windowsNamed(name) {
+    const want = String(name).trim().toLowerCase();
+    if (!want) return [];
+    return (this.table?.windows ?? [])
+      .filter((w) => w.pid !== process.pid && !w.dialog)
+      .map((w) => {
+        const app = String(w.app || "")
+          .split(".")
+          .pop()
+          .toLowerCase();
+        const proc = app.replace(/-browser(?:-stable|-beta|-nightly)?$/, "");
+        const title = String(w.title || "");
+        const front = title.replace(/ - [^-]+$/, "").toLowerCase();
+        return {
+          id: String(w.id),
+          title,
+          process: proc,
+          tab: null,
+          exact: want === front || want === proc,
+        };
+      })
+      .filter(
+        (w) => w.title.toLowerCase().includes(want) || w.process.includes(want),
+      );
+  }
+  // Before the others and with the keyboard, as a click on it would; an older desktop only raises it.
+  async focusWindow(id) {
+    const w = (this.table?.windows ?? []).find(
+      (w) => String(w.id) === String(id),
+    );
+    if (!w) throw Error("That window is gone.");
+    const fronted = await this.ask({ op: "front", id: w.id }).then(
+      () => true,
+      (e) => {
+        if (!/unknown variant/.test(e.message)) throw e;
+        return false;
+      },
+    );
+    if (fronted) return;
+    const mode = w.mode === "hidden" ? "floating" : w.mode;
+    this.socket.write(
+      JSON.stringify({ op: "arrange", id: w.id, mode, front: true }) + "\n",
+    );
+  }
   move({ x, y }) {
     return this.ask({ op: "move", x, y });
   }
