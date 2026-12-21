@@ -29,7 +29,8 @@
 //       a request whose words ask for it; the events leave only with "stop"
 //   ← desktop_marks_request {max, types?}                → desktop_marks {marks: [{type, name, password?, x, y, w, h}]}
 //   ← desktop_open_url {url}                             → desktop_open_result {ok, error?} (http/https, new tab)
-//   → desktop_turn {request_id, text, preferences?, frame, platform}   ← desktop_status {text}
+//   → desktop_turn {request_id, text, preferences?, frame, platform, pointed?}   ← desktop_status {text}
+//       pointed {at: [x, y], type?, name?}: what the pointer was on, only for words that point ("click this")
 //   ← desktop_frame_request {request_id}                 → desktop_frame {request_id, frame, view?}
 //   ← desktop_act {request_id, steps, view?}             → desktop_act_result {request_id, ok, result|error, code?}
 //       view: the screenshot the batch was planned on (also in desktop_turn). Given back, the
@@ -42,6 +43,7 @@
 const os = require("node:os");
 const crypto = require("node:crypto");
 const WebSocket = require("ws");
+const { POINTS } = require("./point");
 const { Speech } = require("./speech");
 const { validate, LocalCommands } = require("./commands");
 const { ready, transcribe } = require("./local-services");
@@ -95,7 +97,10 @@ class Aios {
     this.hearing = new Map(); // recordings sent to AIOS, waiting for their words
     this.speech = new Speech(
       () => {
-        if (!this.speech.held) this.spokenTo = this.approval;
+        if (!this.speech.held) {
+          this.spokenTo = this.approval;
+          this.looked = this.look();
+        }
         this.interrupt();
         this.status(this.asked("Listening…"));
       },
@@ -151,7 +156,12 @@ class Aios {
   audio(data) {
     this.speech.push(data);
   }
+  // What the pointer is on now, kept here until the words say whether they are about it.
+  look() {
+    return Promise.resolve(this.point?.()).catch(() => null);
+  }
   hold() {
+    this.looked = this.look();
     this.spokenTo = this.approval;
     this.speech.hold();
   }
@@ -574,6 +584,10 @@ class Aios {
     const spokenTo =
       this.spokenTo === undefined ? this.approval : this.spokenTo;
     this.spokenTo = undefined;
+    if (!audio || !this.looked)
+      this.looked = audio || POINTS.test(text || "") ? this.look() : null;
+    const looked = this.looked;
+    this.looked = null;
     if (audio) {
       try {
         text = await this.words(audio);
@@ -632,6 +646,12 @@ class Aios {
     this.status("Looking…");
     const frame = await this.frame();
     if (!frame) return;
+    const pointed = POINTS.test(text || "")
+      ? await Promise.race([
+          looked,
+          new Promise((resolve) => setTimeout(resolve, 2000, null)),
+        ])
+      : null;
     this.turn = id;
     this.said = String(text || "");
     this.arm();
@@ -646,6 +666,7 @@ class Aios {
         : {}),
       frame,
       ...this.viewOf(frame),
+      ...(pointed ? { pointed } : {}),
       platform: platformName[process.platform] || "computer",
     });
   }
