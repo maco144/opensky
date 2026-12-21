@@ -34,7 +34,13 @@ function refresh() {
   const text = !!input.value.trim();
   $("go").classList.toggle("text", text);
   $("go").classList.toggle("voice", voice);
-  $("go").title = text ? "Run command" : voice ? "End voice" : "Start voice";
+  $("go").title = text
+    ? "Run command"
+    : voice
+      ? "End voice"
+      : prefs?.provider === "aios"
+        ? "Hold to talk (or hold Space). Click to keep listening"
+        : "Start voice";
   $("go").setAttribute("aria-label", $("go").title);
   $("stop").hidden = !busy && !voice;
   $("state").textContent = voice
@@ -77,6 +83,8 @@ function release() {
 }
 function reset() {
   release();
+  holding?.off();
+  holding?.up();
   context?.close();
   context = null;
   stream?.getTracks().forEach((t) => t.stop());
@@ -85,15 +93,17 @@ function reset() {
   $("approve").hidden = $("paused").hidden = true;
   refresh();
 }
+const microphone = () =>
+  navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+  });
 async function startVoice(automatic) {
   const v = version;
   const session = await sky.invoke("voice", automatic);
   if (v !== version || !session) return;
   voice = true;
   refresh();
-  const mic = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
-  });
+  const mic = await microphone();
   if (v !== version) {
     mic.getTracks().forEach((t) => t.stop());
     return;
@@ -116,8 +126,105 @@ async function startVoice(automatic) {
   await context.resume();
   if (v === version && session.capture) await capture();
 }
+// Hold Space in the empty bar, or the button, and talk; let go to send. The microphone is on only
+// while it is held. It opens at once, and what is said before AIOS answers is kept until it does.
+let holding = null;
+const canHold = () =>
+  prefs?.onboarded &&
+  prefs.provider === "aios" &&
+  $("settings").hidden &&
+  !input.value &&
+  !voice &&
+  !holding;
+async function hold() {
+  const mine = (holding = { up: null });
+  const up = new Promise((resolve) => (mine.up = resolve));
+  const v = version;
+  let mic, sound;
+  const early = [];
+  let ready = false;
+  const off = () => {
+    mic?.getTracks().forEach((t) => t.stop());
+    sound?.close().catch(() => {});
+    mic = sound = null;
+  };
+  mine.off = off;
+  try {
+    const asked = sky.invoke("voice", false, true);
+    asked.catch(() => {}); // awaited below, after the microphone
+    mic = await microphone();
+    if (v !== version) return;
+    sound = new AudioContext({ sampleRate: 16000 });
+    await sound.audioWorklet.addModule("audio.js");
+    if (v !== version) return;
+    const processor = new AudioWorkletNode(sound, "pcm");
+    processor.port.onmessage = (e) => {
+      if (ready) sky.send("audio", e.data);
+      else early.push(e.data);
+    };
+    sound.createMediaStreamSource(mic).connect(processor);
+    processor.connect(sound.destination);
+    await sound.resume();
+    const session = await asked;
+    if (v !== version || !session) return;
+    for (const block of early) sky.send("audio", block);
+    ready = true;
+    voice = true;
+    refresh();
+    await up;
+    await new Promise((resolve) => setTimeout(resolve, 150)); // the end of the last word
+    if (v !== version) return;
+    off();
+    voice = false;
+    sky.send("spoken");
+    refresh();
+  } catch (e) {
+    if (v !== version) return;
+    sky.send("stop");
+    setTimeout(() => fail(e), 60);
+  } finally {
+    off();
+    if (holding === mine) holding = null;
+  }
+}
+const letGo = () => holding?.up();
+document.addEventListener("keydown", (e) => {
+  if (e.code !== "Space" || e.isComposing) return;
+  if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+  if (e.target !== input && e.target !== document.body) return;
+  if (holding) return e.preventDefault(); // it repeats while it is held
+  if (e.repeat || !canHold()) return;
+  e.preventDefault();
+  hold();
+});
+document.addEventListener("keyup", (e) => {
+  if (e.code === "Space") letGo();
+});
+// Never left on: without the keyboard, the key coming up would not be seen.
+window.addEventListener("blur", letGo);
+let pressed,
+  wasHeld = false;
+$("go").onpointerdown = (e) => {
+  wasHeld = false;
+  if (e.button !== 0 || !canHold()) return;
+  $("go").setPointerCapture(e.pointerId);
+  pressed = setTimeout(() => {
+    wasHeld = true;
+    hold();
+  }, 250);
+};
+$("go").onpointerup = $("go").onpointercancel = () => {
+  clearTimeout(pressed);
+  letGo();
+};
+// The click that ends a hold is not one that starts or stops listening.
+$("go").onclick = (e) => {
+  if (wasHeld) e.preventDefault();
+  wasHeld = false;
+};
 $("command").onsubmit = async (e) => {
   e.preventDefault();
+  if (holding) return;
   if (!$("settings").hidden) return;
   if (input.value.trim()) {
     sky.send("command", input.value);

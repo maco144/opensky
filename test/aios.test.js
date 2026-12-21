@@ -947,6 +947,23 @@ test("a spoken yes answers the question that waits, and what was not heard answe
   c.close();
 });
 
+test("with no request running, words that did not come end it with the reason", async () => {
+  const { c, log } = await voiced();
+  for (const [reply, said] of [
+    [{ text: "" }, "I did not catch that. Say it again."],
+    [{ error: "Voice is busy. Say it again." }, "Voice is busy. Say it again."],
+  ]) {
+    const asked = c.ask(null, WAV);
+    await tick();
+    const { request_id } = Kernel.last.of("desktop_speech").at(-1);
+    Kernel.last.say({ type: "desktop_transcript", request_id, ...reply });
+    await asked;
+    assert.equal(log.done.at(-1), said);
+  }
+  assert.equal(Kernel.last.of("desktop_turn").length, 0);
+  c.close();
+});
+
 test("with Whisper here, no recording leaves this computer", async () => {
   const { c } = client();
   c.localWhisper = () => Promise.resolve();

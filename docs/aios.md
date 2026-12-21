@@ -10,6 +10,8 @@ With this connection your [AIOS](https://eudaimonia.win) kernel decides and this
 
 Built-in commands such as `scroll down` and `open calculator` never leave this computer. With [local Whisper](local.md#add-voice-with-whisper), neither does your voice: only the transcript goes to AIOS. Without it, what you say while the microphone listens goes to your AIOS server, which sends back the words and keeps no recording.
 
+To talk, hold **Space** in the empty bar, or hold the microphone button, and let go to send. The microphone is on only while you hold. A click, or **Enter** in the empty bar, keeps it listening until you press **Esc**.
+
 ## Set it up
 
 1. **Get a device token.** If the AIOS node daemon (`eudaimonia-local`) already runs on this computer, Opensky finds its token in `~/.config/eudaimonia/daemon.token`. Otherwise paste a device token in **Settings → Connection → AIOS device token**, or set `AIOS_TOKEN` before launch.

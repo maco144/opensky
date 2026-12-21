@@ -27,6 +27,7 @@ class Speech {
     this.prepare = prepare;
     this.start = start;
     this.submit = submit;
+    this.held = false; // a key is held: a pause does not end the sentence, letting go does
     this.reset();
   }
   reset() {
@@ -35,9 +36,24 @@ class Speech {
     this.quiet = 0;
     this.active = false;
   }
+  hold() {
+    this.reset();
+    this.held = true;
+  }
+  // The key is up. False when nothing was said.
+  letGo() {
+    this.held = false;
+    const said = this.active;
+    const audio = said && wave(Buffer.concat(this.parts), this.rate);
+    this.reset();
+    if (said) this.submit(audio);
+    return said;
+  }
   push(bytes) {
     const data = Buffer.from(bytes);
     if (data.length !== this.rate / 25) return;
+    // Held past 30 s: what was said until then is kept for when the key comes up.
+    if (this.held && this.parts.length >= 1490) return;
     const loud = isLoud(data);
     this.parts.push(data);
     if (!this.active) {
@@ -49,7 +65,7 @@ class Speech {
         this.parts = prefix;
         this.active = true;
       }
-    } else {
+    } else if (!this.held) {
       this.quiet = loud ? 0 : this.quiet + 1;
       // Hide the bar while waiting for the end of speech. The screenshot itself
       // is still acquired at submission so a resumed sentence gets a fresh view.

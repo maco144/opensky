@@ -565,9 +565,12 @@ class Aios {
         text = await this.words(audio);
       } catch (e) {
         // Not heard is not a failed request: one that runs, or waits for a yes, goes on.
-        return this.status(e.message);
+        return this.turn ? this.status(e.message) : this.done(e.message);
       }
-      if (!text) return this.approval ? null : this.done("Listening…");
+      if (!text)
+        return this.turn
+          ? this.status("I did not catch that. Say it again.")
+          : this.done("I did not catch that. Say it again.");
     }
     if (this.approval) {
       const answer = answerOf(text, !!audio);
