@@ -143,6 +143,39 @@ test("local speech segmentation rejects short noises and sends a WAV after pause
   assert.equal(clips[0].readUInt32LE(24), 24000);
   assert.equal(clips[0].readUInt32LE(40), clips[0].length - 44);
 });
+test("held, a pause does not end the sentence: letting go does", () => {
+  const clips = [];
+  let starts = 0;
+  const speech = new Speech(
+    () => starts++,
+    (url) => clips.push(Buffer.from(url.split(",")[1], "base64")),
+  );
+  const quiet = Buffer.alloc(960);
+  const loud = Buffer.alloc(960, 20);
+  const push = (block, n) => {
+    for (let i = 0; i < n; i++) speech.push(block);
+  };
+  speech.hold();
+  push(loud, 10);
+  push(quiet, 60);
+  push(loud, 10);
+  assert.equal(clips.length, 0);
+  assert.equal(speech.letGo(), true);
+  assert.deepEqual([starts, clips.length], [1, 1]);
+  assert.equal(clips[0].length, 44 + 80 * 960, "both halves and the pause");
+
+  speech.hold();
+  push(quiet, 50);
+  assert.equal(speech.letGo(), false, "nothing was said");
+  speech.hold();
+  push(loud, 2000);
+  assert.equal(clips.length, 1, "nothing is sent while it is held");
+  assert.equal(speech.letGo(), true);
+  assert.ok(clips[1].length - 44 <= 30 * 48000, "no longer than 30 s");
+  push(loud, 10);
+  push(quiet, 18);
+  assert.equal(clips.length, 3, "and then a pause ends a sentence again");
+});
 test("Fast requires an advertised tier and explicit selection", async () => {
   class Fast extends Mock {
     async request(method, p) {

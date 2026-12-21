@@ -6,7 +6,8 @@
 // gate and audit chain before it comes back here. A batch that clicks, types, presses
 // or opens waits for you: say or type "yes" or "no". Moving, scrolling and marking the
 // screen run without asking. Built-in commands ("scroll down", "open calculator") never
-// leave this computer, and with local Whisper neither does your voice.
+// leave this computer, and with local Whisper neither does your voice. Without one, what you
+// say while the microphone is on goes to your AIOS server, which sends back the words.
 //
 // Wire (JSON over the socket):
 //   → auth {token}, register {node_id, capabilities: {desktop: true, desktop_state, runtime: "opensky"}}
@@ -34,6 +35,7 @@
 //       view: the screenshot the batch was planned on (also in desktop_turn). Given back, the
 //       batch is refused with code "stale" if other windows are in its clicks' places (view.js)
 //   ← desktop_approval {approval_id, summary}            → desktop_approval_response {approval_id, approved}
+//   → desktop_speech {request_id, audio, language}       ← desktop_transcript {request_id, text} | {error}
 //   → desktop_cancel {request_id}                        ← desktop_turn_done {request_id, ok, text}
 //   → desktop_pause {request_id, reason}                 ← desktop_paused {request_id, reason}
 //   → desktop_resume {request_id}                          (a paused turn waits for continue or stop)
@@ -43,6 +45,7 @@ const WebSocket = require("ws");
 const { Speech } = require("./speech");
 const { validate, LocalCommands } = require("./commands");
 const { ready, transcribe } = require("./local-services");
+const { whisperLanguage } = require("./languages");
 
 const server = () =>
   (process.env.AIOS_URL || "https://eudaimonia.win").replace(/\/+$/, "");
@@ -55,7 +58,10 @@ const no = /^(?:no|nope|deny|denied|don'?t|stop|cancel|never mind)$/;
 // Yes to this batch and every later one in the same request.
 const all =
   /^(?:yes to all|yes all|all|approve all|yes for all|yes to everything|yes for the rest|yes to the rest)$/;
-function answerOf(input) {
+// Said aloud, only a word that is not what a misheard "no" turns into: of five Whisper models
+// tried, two wrote "Yeah." for a spoken "no" (2026-12-20).
+const clearYes = /^(?:yes|approve|approved|go ahead|do it|confirm)$/;
+function answerOf(input, spoken = false) {
   const text = String(input || "")
     .trim()
     .toLowerCase()
@@ -65,7 +71,7 @@ function answerOf(input) {
     .replace(/ please$/, "");
   return all.test(text)
     ? "all"
-    : yes.test(text)
+    : (spoken ? clearYes : yes).test(text)
       ? true
       : no.test(text)
         ? false
@@ -86,6 +92,7 @@ class Aios {
     this.nodeId = "opensky-" + crypto.randomBytes(6).toString("hex");
     this.turn = null;
     this.approval = null;
+    this.hearing = new Map(); // recordings sent to AIOS, waiting for their words
     this.speech = new Speech(
       () => {
         this.interrupt();
@@ -97,8 +104,48 @@ class Aios {
     );
     this.speech.pauseBlocks = 13;
   }
-  voiceReady() {
+  // Whisper on this computer if it runs, or else the one on the AIOS server.
+  async voiceReady() {
+    this.localVoice = await this.localWhisper().then(
+      () => true,
+      () => false,
+    );
+    if (!this.localVoice) await this.connected();
+  }
+  localWhisper() {
     return ready("whisper");
+  }
+  async words(audio) {
+    if (this.localVoice) {
+      this.status("Transcribing locally…");
+      return transcribe(audio, fetch, undefined, this.language).catch(() => "");
+    }
+    this.status("Transcribing…");
+    await this.connected();
+    const id = "s-" + crypto.randomBytes(6).toString("hex");
+    const text = await new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => this.heard(id, { error: "AIOS did not answer. Say it again." }),
+        35000,
+      );
+      this.hearing.set(id, { resolve, reject, timer });
+      this.send({
+        type: "desktop_speech",
+        request_id: id,
+        audio,
+        language: whisperLanguage(this.language) || "auto",
+      });
+    });
+    return text.trim().replace(/[.!?。]+$/u, "");
+  }
+  heard(id, { text, error }) {
+    const one = this.hearing.get(id);
+    if (!one) return;
+    clearTimeout(one.timer);
+    this.hearing.delete(id);
+    if (typeof text === "string" && !error) one.resolve(text);
+    else
+      one.reject(Error(String(error || "AIOS sent no words.").slice(0, 200)));
   }
   audio(data) {
     this.speech.push(data);
@@ -168,6 +215,8 @@ class Aios {
         clearTimeout(timer);
         this.opening = null;
         this.ws = null;
+        for (const id of [...this.hearing.keys()])
+          this.heard(id, { error: "Lost the connection to AIOS." });
         const why =
           code === 4001
             ? "AIOS refused the device token. Make a new one in AIOS."
@@ -187,6 +236,7 @@ class Aios {
   async receive(msg) {
     const { type, request_id: rid } = msg;
     if (type === "ping") return this.send({ type: "pong" });
+    if (type === "desktop_transcript") return this.heard(rid, msg);
     if (type === "desktop_state_request") {
       let state = null;
       try {
@@ -511,14 +561,19 @@ class Aios {
   }
   async turnFor(text, audio) {
     if (audio) {
-      this.status("Transcribing locally…");
-      text = await transcribe(audio, fetch, undefined, this.language).catch(
-        () => "",
-      );
-      if (!text) return this.approval ? null : this.done("Listening…");
+      try {
+        text = await this.words(audio);
+      } catch (e) {
+        // Not heard is not a failed request: one that runs, or waits for a yes, goes on.
+        return this.turn ? this.status(e.message) : this.done(e.message);
+      }
+      if (!text)
+        return this.turn
+          ? this.status("I did not catch that. Say it again.")
+          : this.done("I did not catch that. Say it again.");
     }
     if (this.approval) {
-      const answer = answerOf(text);
+      const answer = answerOf(text, !!audio);
       if (answer === null)
         return this.status("Waiting for yes, yes to all or no · " + text);
       return this.respond(answer);

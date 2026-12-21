@@ -8,7 +8,9 @@ With this connection your [AIOS](https://eudaimonia.win) kernel decides and this
 | Click, type, press keys, open an app, copy a region, record        | The bar shows **Approve? click at 500,250** and waits. Say or type **yes** or **no** |
 | Type something AIOS knows is a secret                              | Refused before you are asked                                                         |
 
-Built-in commands such as `scroll down` and `open calculator` never leave this computer. With [local Whisper](local.md#add-voice-with-whisper), neither does your voice: only the transcript goes to AIOS.
+Built-in commands such as `scroll down` and `open calculator` never leave this computer. With [local Whisper](local.md#add-voice-with-whisper), neither does your voice: only the transcript goes to AIOS. Without it, what you say while the microphone listens goes to your AIOS server, which sends back the words and keeps no recording.
+
+To talk, hold **Space** in the empty bar, or hold the microphone button, and let go to send. The microphone is on only while you hold. A click, or **Enter** in the empty bar, keeps it listening until you press **Esc**.
 
 ## Set it up
 

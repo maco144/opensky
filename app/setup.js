@@ -26,7 +26,7 @@ const descriptions = {
     "Choose a local vision model. Turn off Ollama cloud features. Whisper runs on this computer for voice commands.",
   studio:
     "Load a vision model in MonstarX Studio, then refresh. Whisper handles spoken commands locally. No API key needed.",
-  aios: "Your AIOS kernel decides and this computer acts. Requests and screenshots go to your AIOS server and the model it uses; every click, keystroke or app it wants waits for your yes. Voice uses local Whisper.",
+  aios: "Your AIOS kernel decides and this computer acts. Requests and screenshots go to your AIOS server and the model it uses; every click, keystroke or app it wants waits for your yes. Voice uses Whisper on this computer if it runs, otherwise on your AIOS server.",
   minicpm:
     "While listening, MiniCPM receives your mic and a screen image every second, even in silence. It writes temporary files on this computer. Replies are read-only. Type built-in commands to act.",
 };
@@ -52,7 +52,8 @@ const canSpeak = () =>
   !speechBlocked() &&
   (choices.some((m) => m.id === modelId() && m.audio) ||
     selected() === "api" ||
-    (["ollama", "vercel", "aios"].includes(selected()) && localSpeech));
+    selected() === "aios" ||
+    (["ollama", "vercel"].includes(selected()) && localSpeech));
 
 function loadLanguages() {
   $("language").replaceChildren(
@@ -170,18 +171,20 @@ function refreshVoice() {
   $("voiceNote").textContent =
     selected() === "minicpm"
       ? "Starts streaming mic audio and screen images to the local MiniCPM server when Opensky opens."
-      : localProviders.includes(selected()) ||
-          ["vercel", "aios"].includes(selected())
-        ? "Starts the microphone on launch. Whisper transcribes speech locally. Your selected vision model gets text and screen images as needed."
-        : live
-          ? "Opening Opensky will stream your mic and primary screen to " +
-            (selected() === "gemini" ? "Google" : "OpenRouter and Google") +
-            " until you stop. API charges may apply."
-          : selected() === "api"
-            ? "Starts streaming microphone audio to OpenAI when Opensky opens."
-            : "Starts the microphone when Opensky opens. Spoken commands and screen images go to " +
-              names[selected()] +
-              ".";
+      : selected() === "aios" && !localSpeech
+        ? "Starts the microphone on launch. What you say while it listens goes to your AIOS server, which turns it into words and keeps no recording."
+        : localProviders.includes(selected()) ||
+            ["vercel", "aios"].includes(selected())
+          ? "Starts the microphone on launch. Whisper transcribes speech locally. Your selected vision model gets text and screen images as needed."
+          : live
+            ? "Opening Opensky will stream your mic and primary screen to " +
+              (selected() === "gemini" ? "Google" : "OpenRouter and Google") +
+              " until you stop. API charges may apply."
+            : selected() === "api"
+              ? "Starts streaming microphone audio to OpenAI when Opensky opens."
+              : "Starts the microphone when Opensky opens. Spoken commands and screen images go to " +
+                names[selected()] +
+                ".";
   buttons();
 }
 function populate(list, custom = false) {
@@ -280,7 +283,9 @@ async function loadProvider(login = false, detect = false, refresh = false) {
     localSpeech = !!result.speech;
     $("localState").textContent =
       result.server +
-      (localSpeech ? " · Whisper ready" : " · Text only until Whisper runs");
+      (localSpeech
+        ? " · Voice stays on this computer"
+        : " · Voice goes to your AIOS server");
     populate([{ id: "kernel" }]);
     $("modelList").options[0].text = "Chosen by your AIOS kernel";
     return;

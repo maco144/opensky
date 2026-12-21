@@ -892,3 +892,85 @@ test("watching starts only on the person's own words, while a request runs", asy
   assert.deepEqual((await teaching("stop")).events, [{ kind: "click" }]);
   end();
 });
+
+const WAV = "data:audio/wav;base64,UklGRg==";
+async function voiced(overrides) {
+  const { c, log } = client(overrides);
+  c.localWhisper = () => Promise.reject(Error("not here"));
+  await c.voiceReady();
+  return { c, log };
+}
+
+test("without Whisper here, a recording goes to AIOS and its words are asked as if typed", async () => {
+  const { c } = await voiced();
+  const asked = c.ask(null, WAV);
+  await tick();
+  const [sent] = Kernel.last.of("desktop_speech");
+  assert.equal(sent.audio, WAV);
+  assert.equal(Kernel.last.of("desktop_turn").length, 0);
+  Kernel.last.say({
+    type: "desktop_transcript",
+    request_id: sent.request_id,
+    text: "Close the browser.",
+  });
+  await asked;
+  assert.equal(Kernel.last.of("desktop_turn")[0].text, "Close the browser");
+  c.close();
+});
+
+test("a spoken yes answers the question that waits, and what was not heard answers nothing", async () => {
+  const { c, log } = await voiced();
+  await c.ask("send the email");
+  Kernel.last.say({
+    type: "desktop_approval",
+    request_id: Kernel.last.of("desktop_turn")[0].request_id,
+    approval_id: "a1",
+    summary: "click Send",
+  });
+  await tick();
+  const say = async (reply) => {
+    const asked = c.ask(null, WAV);
+    await tick();
+    const { request_id } = Kernel.last.of("desktop_speech").at(-1);
+    Kernel.last.say({ type: "desktop_transcript", request_id, ...reply });
+    await asked;
+  };
+  await say({ error: "Voice is busy. Say it again." });
+  await say({ text: "" });
+  await say({ text: "Yesterday it rained." });
+  await say({ text: "Yeah." }); // what a spoken "no" was heard as
+  assert.equal(Kernel.last.of("desktop_approval_response").length, 0);
+  assert.equal(log.errors.length, 0, "the request goes on");
+  assert.ok(log.status.includes("Voice is busy. Say it again."));
+  await say({ text: "Yes." });
+  assert.equal(Kernel.last.of("desktop_approval_response")[0].approved, true);
+  c.close();
+});
+
+test("with no request running, words that did not come end it with the reason", async () => {
+  const { c, log } = await voiced();
+  for (const [reply, said] of [
+    [{ text: "" }, "I did not catch that. Say it again."],
+    [{ error: "Voice is busy. Say it again." }, "Voice is busy. Say it again."],
+  ]) {
+    const asked = c.ask(null, WAV);
+    await tick();
+    const { request_id } = Kernel.last.of("desktop_speech").at(-1);
+    Kernel.last.say({ type: "desktop_transcript", request_id, ...reply });
+    await asked;
+    assert.equal(log.done.at(-1), said);
+  }
+  assert.equal(Kernel.last.of("desktop_turn").length, 0);
+  c.close();
+});
+
+test("with Whisper here, no recording leaves this computer", async () => {
+  const { c } = client();
+  c.localWhisper = () => Promise.resolve();
+  await c.voiceReady();
+  assert.equal(c.localVoice, true);
+  await c.connected();
+  await c.ask(null, WAV); // nothing answers on the local port in a test: no words
+  assert.equal(Kernel.last.of("desktop_speech").length, 0);
+  c.close();
+});

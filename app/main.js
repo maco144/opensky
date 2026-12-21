@@ -1028,7 +1028,21 @@ ipcMain.on("hide", () => {
 ipcMain.on("audio", (_, bytes) => {
   if (voice) live?.audio(bytes);
 });
-ipcMain.handle("voice", async (_, automatic = false) => {
+// The key is up: the microphone is off already (bar.js), and what was said is asked.
+ipcMain.on("spoken", async () => {
+  if (!voice || !live?.speech?.held) return;
+  const token = epoch;
+  voice = false;
+  busy = true;
+  ui("busy", true);
+  await release();
+  // Escape, or another request, came first. Speaking itself begins a new epoch, before this.
+  if (token !== epoch || !live?.speech) return;
+  if (live.speech.letGo()) return;
+  if (live.turn) status("I heard nothing. Hold Space while you talk.");
+  else finish("I heard nothing. Hold Space while you talk.");
+});
+ipcMain.handle("voice", async (_, automatic = false, held = false) => {
   const requested = epoch;
   if (
     ["studio", "ollama", "vercel", "aios"].includes(provider()) &&
@@ -1065,18 +1079,22 @@ ipcMain.handle("voice", async (_, automatic = false) => {
             ? "Preparing OpenRouter…"
             : provider() === "minicpm"
               ? "Loading MiniCPM Live…"
-              : "Checking local Whisper…",
+              : provider() === "aios"
+                ? "Preparing voice…"
+                : "Checking local Whisper…",
     );
     await client.voiceReady();
   }
   if (requested !== epoch) return;
-  await release();
+  // Held: the bar keeps the keyboard, or it would not see the key come up.
+  if (held) client.speech.hold();
+  else await release();
   if (requested !== epoch) return;
   voice = true;
   ui("busy", false);
   tip(listeningTip());
   watchEscape();
-  status("Listening…");
+  status(held ? "Listening… let go to send" : "Listening…");
   return { capture: !driver.direct, rate: client.rate || 24000 };
 });
 // Prepare the local CLI during typing. No microphone, frames or prompt are sent.
