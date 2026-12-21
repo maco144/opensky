@@ -58,7 +58,10 @@ const no = /^(?:no|nope|deny|denied|don'?t|stop|cancel|never mind)$/;
 // Yes to this batch and every later one in the same request.
 const all =
   /^(?:yes to all|yes all|all|approve all|yes for all|yes to everything|yes for the rest|yes to the rest)$/;
-function answerOf(input) {
+// Said aloud, only a word that is not what a misheard "no" turns into: of five Whisper models
+// tried, two wrote "Yeah." for a spoken "no" (2026-12-20).
+const clearYes = /^(?:yes|approve|approved|go ahead|do it|confirm)$/;
+function answerOf(input, spoken = false) {
   const text = String(input || "")
     .trim()
     .toLowerCase()
@@ -68,7 +71,7 @@ function answerOf(input) {
     .replace(/ please$/, "");
   return all.test(text)
     ? "all"
-    : yes.test(text)
+    : (spoken ? clearYes : yes).test(text)
       ? true
       : no.test(text)
         ? false
@@ -567,7 +570,7 @@ class Aios {
       if (!text) return this.approval ? null : this.done("Listening…");
     }
     if (this.approval) {
-      const answer = answerOf(text);
+      const answer = answerOf(text, !!audio);
       if (answer === null)
         return this.status("Waiting for yes, yes to all or no · " + text);
       return this.respond(answer);

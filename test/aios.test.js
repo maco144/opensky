@@ -938,6 +938,7 @@ test("a spoken yes answers the question that waits, and what was not heard answe
   await say({ error: "Voice is busy. Say it again." });
   await say({ text: "" });
   await say({ text: "Yesterday it rained." });
+  await say({ text: "Yeah." }); // what a spoken "no" was heard as
   assert.equal(Kernel.last.of("desktop_approval_response").length, 0);
   assert.equal(log.errors.length, 0, "the request goes on");
   assert.ok(log.status.includes("Voice is busy. Say it again."));
