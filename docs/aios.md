@@ -10,6 +10,8 @@ With this connection your [AIOS](https://eudaimonia.win) kernel decides and this
 
 Built-in commands such as `scroll down` and `open calculator` never leave this computer. With [local Whisper](local.md#add-voice-with-whisper), neither does your voice: only the transcript goes to AIOS. Without it, what you say while the microphone listens goes to your AIOS server, which sends back the words and keeps no recording.
 
+On an AIOS laptop, hold **Ctrl + Space** anywhere to talk, and let go to send; a tap opens the bar. A question that waits is answered the same way: hold, say yes, let go. A yes counts only for the question there was when you said it.
+
 To talk, hold **Space** in the empty bar, or hold the microphone button, and let go to send. The microphone is on only while you hold. A click, or **Enter** in the empty bar, keeps it listening until you press **Esc**.
 
 ## Set it up

@@ -93,12 +93,15 @@ class Hands {
     this.tapped = 0;
     this.wanted = new Map(); // accelerator -> what to do
     this.lists = new Map(); // asked for, not yet answered
+    this.down = new Map(); // keys of ours that are down, and who wants to know when they are up
     this.told = []; // the ones the desktop has, in the order it has them
     this.socket = net.connect(file);
     this.socket.on("data", (d) => this.receive(d));
     this.socket.on("error", () => {}); // close follows
     this.socket.on("close", () => {
       this.gone = true;
+      for (const up of this.down.values()) up();
+      this.down.clear();
       for (const w of this.waiting.values()) w(null);
     });
     // No limit: the key works once, so giving up here would be for good, and on an old laptop
@@ -111,8 +114,9 @@ class Hands {
     this.ready.catch(() => {});
     // In place of Electron's, which Wayland gives no keys.
     this.keys = {
-      register: (name, fn) => {
-        this.wanted.set(name, fn);
+      // `up`, on a desktop that says so, when the key is up again. `fn` is told whether it will be.
+      register: (name, fn, up) => {
+        this.wanted.set(name, { fn, up });
         this.tellKeys();
         return true;
       },
@@ -163,8 +167,16 @@ class Hands {
       if (list && msg.ok) this.told = list;
       return this.waiting.get(msg.n)?.(msg);
     }
-    if (msg.key !== undefined)
-      return void this.wanted.get(this.told[msg.key])?.();
+    if (msg.key !== undefined) {
+      const one = this.wanted.get(this.told[msg.key]);
+      if (one?.up && msg.down !== undefined) this.down.set(msg.down, one.up);
+      return void one?.fn(msg.down !== undefined);
+    }
+    if (msg.up !== undefined) {
+      const up = this.down.get(msg.up);
+      this.down.delete(msg.up);
+      return void up?.();
+    }
     if (!msg.displays) return;
     if (msg.held || this.table?.held) this.tapped = Date.now();
     this.table = msg;

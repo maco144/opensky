@@ -133,13 +133,16 @@ const canHold = () =>
   prefs?.onboarded &&
   prefs.provider === "aios" &&
   $("settings").hidden &&
-  !input.value &&
   !voice &&
   !holding;
-async function hold() {
-  const mine = (holding = { up: null });
+// `wait`: how long it is down before it is held and not a tap. The microphone is open from the
+// start, for the first word; of a tap nothing leaves this page.
+async function hold(wait = 0) {
+  const mine = (holding = { up: null, tap: false });
   const up = new Promise((resolve) => (mine.up = resolve));
   const v = version;
+  const gone = () => v !== version || mine.tap;
+  let asked;
   let mic, sound;
   const early = [];
   let ready = false;
@@ -150,13 +153,15 @@ async function hold() {
   };
   mine.off = off;
   try {
-    const asked = sky.invoke("voice", false, true);
+    asked = new Promise((resolve) => setTimeout(resolve, wait)).then(() =>
+      mine.tap ? null : sky.invoke("voice", false, true),
+    );
     asked.catch(() => {}); // awaited below, after the microphone
     mic = await microphone();
-    if (v !== version) return;
+    if (gone()) return;
     sound = new AudioContext({ sampleRate: 16000 });
     await sound.audioWorklet.addModule("audio.js");
-    if (v !== version) return;
+    if (gone()) return;
     const processor = new AudioWorkletNode(sound, "pcm");
     processor.port.onmessage = (e) => {
       if (ready) sky.send("audio", e.data);
@@ -166,12 +171,13 @@ async function hold() {
     processor.connect(sound.destination);
     await sound.resume();
     const session = await asked;
-    if (v !== version || !session) return;
+    if (gone() || !session) return;
     for (const block of early) sky.send("audio", block);
     ready = true;
     voice = true;
     refresh();
-    await up;
+    // No longer than Whisper takes, also if nobody says that the key is up.
+    await Promise.race([up, new Promise((r) => setTimeout(r, 30000))]);
     await new Promise((resolve) => setTimeout(resolve, 150)); // the end of the last word
     if (v !== version) return;
     off();
@@ -179,21 +185,35 @@ async function hold() {
     sky.send("spoken");
     refresh();
   } catch (e) {
-    if (v !== version) return;
-    sky.send("stop");
+    // No microphone says nothing about a request that runs, or a question that waits: only an AIOS
+    // that cannot be reached ends those.
+    const [began] = await Promise.allSettled([asked]);
+    if (gone()) return;
+    sky.send(began.status === "rejected" ? "stop" : "spoken");
     setTimeout(() => fail(e), 60);
   } finally {
     off();
+    // It was called a tap just as it became a hold.
+    if (mine.tap)
+      asked.then((session) => session && sky.send("spoken")).catch(() => {});
     if (holding === mine) holding = null;
   }
 }
-const letGo = () => holding?.up();
+function letGo(tap) {
+  if (!holding) return;
+  const mine = holding;
+  mine.up();
+  if (tap !== true) return;
+  mine.tap = true;
+  mine.off();
+  holding = null;
+}
 document.addEventListener("keydown", (e) => {
   if (e.code !== "Space" || e.isComposing) return;
   if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
   if (e.target !== input && e.target !== document.body) return;
   if (holding) return e.preventDefault(); // it repeats while it is held
-  if (e.repeat || !canHold()) return;
+  if (e.repeat || input.value || !canHold()) return;
   e.preventDefault();
   hold();
 });
@@ -201,21 +221,21 @@ document.addEventListener("keyup", (e) => {
   if (e.code === "Space") letGo();
 });
 // Never left on: without the keyboard, the key coming up would not be seen.
-window.addEventListener("blur", letGo);
-let pressed,
+window.addEventListener("blur", () => letGo());
+let pressed = 0,
   wasHeld = false;
 $("go").onpointerdown = (e) => {
   wasHeld = false;
-  if (e.button !== 0 || !canHold()) return;
+  if (e.button !== 0 || input.value || !canHold()) return;
   $("go").setPointerCapture(e.pointerId);
-  pressed = setTimeout(() => {
-    wasHeld = true;
-    hold();
-  }, 250);
+  pressed = Date.now();
+  hold(250);
 };
 $("go").onpointerup = $("go").onpointercancel = () => {
-  clearTimeout(pressed);
-  letGo();
+  if (!pressed) return;
+  wasHeld = Date.now() - pressed >= 250;
+  pressed = 0;
+  letGo(!wasHeld);
 };
 // The click that ends a hold is not one that starts or stops listening.
 $("go").onclick = (e) => {
@@ -340,6 +360,12 @@ sky.on("ui", async (name, data) => {
       break;
     case "status":
       status(data);
+      break;
+    case "hold":
+      if (canHold()) hold(data);
+      break;
+    case "letGo":
+      letGo(data);
       break;
     case "approval":
       $("approve").hidden = !data;
