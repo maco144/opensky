@@ -1037,3 +1037,64 @@ test("with Whisper here, no recording leaves this computer", async () => {
   assert.equal(Kernel.last.of("desktop_speech").length, 0);
   c.close();
 });
+
+const { pointed: pointedAt, under } = require("../app/point");
+test("what is under the pointer: the smallest control there, never a password box", async () => {
+  const box = (name, x, y, w, h, more) => ({
+    type: "Button",
+    name,
+    x,
+    y,
+    w,
+    h,
+    ...more,
+  });
+  const marks = [
+    box("Row", 0, 100, 1000, 100),
+    box("Reply", 400, 120, 50, 30),
+    box("", 600, 120, 50, 30, { type: "Edit", password: true }),
+  ];
+  assert.equal(under(marks, [410, 130]).name, "Reply");
+  assert.equal(under(marks, [610, 130]).name, "Row");
+  assert.equal(under(marks, [10, 10]), null);
+  const second = { x: 1920, y: 0, width: 1000, height: 500 };
+  const at = (x, y) => pointedAt({ x, y }, second, async () => marks);
+  assert.deepEqual(await at(2330, 65), {
+    at: [410, 130],
+    type: "Button",
+    name: "Reply",
+  });
+  assert.deepEqual(await at(1930, 5), { at: [10, 10] });
+  assert.equal(await at(100, 65), null, "on the other display");
+  const failing = async () => {
+    throw Error("no reader");
+  };
+  assert.deepEqual(await pointedAt({ x: 2330, y: 65 }, second, failing), {
+    at: [410, 130],
+  });
+});
+
+test("words that point take along what the pointer was on when they were begun, and others do not", async () => {
+  const spots = [{ at: [1, 1], type: "Button", name: "Reply" }, { at: [9, 9] }];
+  let looks = 0;
+  const { c } = await voiced({ point: async () => spots[looks++] });
+  const say = async (text) => {
+    c.hold();
+    for (let i = 0; i < 10; i++) c.audio(Buffer.alloc(640, 20));
+    c.speech.letGo();
+    await tick();
+    Kernel.last.say({
+      type: "desktop_transcript",
+      request_id: Kernel.last.of("desktop_speech").at(-1).request_id,
+      text,
+    });
+    await tick();
+    return Kernel.last.of("desktop_turn").at(-1);
+  };
+  assert.deepEqual((await say("Click this.")).pointed, spots[0]);
+  assert.equal(looks, 1, "looked once, as the key went down");
+  assert.equal("pointed" in (await say("Scroll down a page and stop")), false);
+  await c.ask("what is on my screen");
+  assert.equal(looks, 2, "typed words that do not point: nothing is read");
+  c.close();
+});

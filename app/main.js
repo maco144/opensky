@@ -50,6 +50,7 @@ const {
 } = require("./providers");
 const { Updates } = require("./updates");
 const { permissions, requestMicrophone } = require("./permissions");
+const { pointed } = require("./point");
 const { Visibility } = require("./visibility");
 const {
   pointerMode,
@@ -952,6 +953,18 @@ function connect() {
                 { code: "not_pressed" },
               );
             return uia.press(id, on);
+          },
+          point: async () => {
+            const display = frontDisplay();
+            const [area, at] = [
+              await measured(display),
+              driver.theirs
+                ? await driver.theirs()
+                : screen.dipToScreenPoint(screen.getCursorScreenPoint()),
+            ];
+            return pointed(at, area, () =>
+              uia.marks({ max: 300, screen: area }),
+            );
           },
           marks: async (max, types) =>
             uia.marks({
